@@ -33,6 +33,9 @@ interface ReviewRow {
   key: string;
   description: string;
   amount: string;
+  quantity: string;
+  unit: string;
+  unitPrice: string;
   categoryCode: string;
   confidence: number | null;
 }
@@ -48,12 +51,22 @@ function parseAmount(text: string): number | null {
   return Math.round(value * 100) / 100;
 }
 
+/** 单价可能很小（按 oz / 枚），两位小数会显示成 0.00 */
+function formatUnitPrice(value: number | null): string {
+  if (value === null) return "";
+  if (value >= 1) return value.toFixed(2);
+  return value.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+}
+
 function toRow(lineNo: number, line: BillRecognition["lines"][number]): ReviewRow {
   const code = resolveCategoryCode(line.categoryCode ?? "") ?? "other";
   return {
     key: `line-${lineNo}`,
     description: line.description ?? "",
     amount: formatAmount(line.amount),
+    quantity: line.quantity === null ? "" : String(line.quantity),
+    unit: line.unit ?? "",
+    unitPrice: formatUnitPrice(line.unitPrice),
     categoryCode: code,
     confidence: line.confidence,
   };
@@ -145,6 +158,9 @@ function BillContent() {
         key: `manual-${Date.now()}-${prev.length}`,
         description: "",
         amount: "",
+        quantity: "",
+        unit: "",
+        unitPrice: "",
         categoryCode: "other",
         confidence: null,
       },
@@ -182,6 +198,9 @@ function BillContent() {
           return {
             description: row.description.trim() || null,
             amount: parseAmount(row.amount) ?? 0,
+            quantity: parseAmount(row.quantity),
+            unit: row.unit.trim() || null,
+            unitPrice: parseAmount(row.unitPrice),
             taxAmount: null,
             invoiceDate: null,
             categoryCode: cat?.code ?? row.categoryCode,
@@ -404,6 +423,44 @@ function BillContent() {
                           </option>
                         ))}
                       </select>
+                    </div>
+
+                    {/* 价格雷达靠这三个字段；识别不到时可以不填，退回整行金额 */}
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="block">
+                        <span className="block text-[11px] text-[#94A3B8] mb-1">{t("bill.quantity")}</span>
+                        <input
+                          type="number"
+                          step="any"
+                          inputMode="decimal"
+                          value={row.quantity}
+                          onChange={(e) => updateRow(row.key, { quantity: e.target.value })}
+                          className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-2 text-sm focus:border-brand focus:outline-none"
+                          placeholder="—"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[11px] text-[#94A3B8] mb-1">{t("bill.unit")}</span>
+                        <input
+                          type="text"
+                          value={row.unit}
+                          onChange={(e) => updateRow(row.key, { unit: e.target.value })}
+                          className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-2 text-sm focus:border-brand focus:outline-none"
+                          placeholder="case / lb"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[11px] text-[#94A3B8] mb-1">{t("bill.unitPrice")}</span>
+                        <input
+                          type="number"
+                          step="any"
+                          inputMode="decimal"
+                          value={row.unitPrice}
+                          onChange={(e) => updateRow(row.key, { unitPrice: e.target.value })}
+                          className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-2 text-sm focus:border-brand focus:outline-none"
+                          placeholder="—"
+                        />
+                      </label>
                     </div>
                   </div>
                 );

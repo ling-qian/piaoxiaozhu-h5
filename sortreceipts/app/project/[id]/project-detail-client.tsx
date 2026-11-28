@@ -13,7 +13,7 @@ import { CATEGORIES, categoryLabel } from "@/lib/constants";
 import { deleteRecord, getRecords } from "@/lib/actions/record-actions";
 import { deleteProject, updateProjectCurrency } from "@/lib/actions/project-actions";
 import type { Finding, ProjectFindings } from "@/lib/actions/project-actions";
-import type { PriceHistory } from "@/lib/actions/price-actions";
+import type { PriceRadar } from "@/lib/actions/price-actions";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/lib/i18n";
 import { RecordItem } from "@/types/record";
@@ -41,7 +41,7 @@ export default function ProjectDetailClient({
   initialRecords,
   initialNextCursor,
   findings,
-  priceHistory,
+  priceRadar,
 }: {
   projectId: string;
   /** 项目记账币种，金额显示按它走 */
@@ -51,8 +51,8 @@ export default function ProjectDetailClient({
   initialNextCursor: string | null;
   /** 本月异常，取不到时为 null，整张卡不显示 */
   findings: ProjectFindings | null;
-  /** 供应商价格历史，取不到时为 null，卡片改为空态提示 */
-  priceHistory: PriceHistory | null;
+  /** 最近一次进价对比上一次，取不到时为 null，卡片改为空态提示 */
+  priceRadar: PriceRadar | null;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -240,7 +240,7 @@ export default function ProjectDetailClient({
           />
         )}
         {/* 供应商价格：同一商品按月对比，回答「这家是不是涨价了」 */}
-        <PriceHistoryCard projectId={projectId} history={priceHistory} />
+        <PriceHistoryCard projectId={projectId} radar={priceRadar} />
 
         {/* AI 经营分析入口 */}
         <AnalysisEntry projectId={projectId} t={t} />

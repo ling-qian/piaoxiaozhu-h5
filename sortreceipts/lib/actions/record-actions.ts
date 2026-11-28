@@ -440,6 +440,9 @@ const MAX_BILL_BYTES = 15 * 1024 * 1024;
 export interface BillLine {
   description: string | null;
   amount: number;
+  quantity: number | null;
+  unit: string | null;
+  unitPrice: number | null;
   taxAmount: number | null;
   date: string | null;
   categoryCode: string | null;
@@ -532,6 +535,9 @@ export async function recognizeBill(projectId: string, imageFile: File): Promise
     lines: Array<{
       description: string | null;
       amount: number;
+      quantity: number | null;
+      unit: string | null;
+      unit_price: number | null;
       tax_amount: number | null;
       date: string | null;
       category_code: string | null;
@@ -563,6 +569,9 @@ export async function recognizeBill(projectId: string, imageFile: File): Promise
     lines: (ocr.lines ?? []).map((l) => ({
       description: l.description,
       amount: Number(l.amount),
+      quantity: l.quantity === null ? null : Number(l.quantity),
+      unit: l.unit,
+      unitPrice: l.unit_price === null ? null : Number(l.unit_price),
       taxAmount: l.tax_amount === null ? null : Number(l.tax_amount),
       date: l.date,
       categoryCode: l.category_code,
@@ -576,6 +585,9 @@ export async function recognizeBill(projectId: string, imageFile: File): Promise
 export interface BillCommitLine {
   description: string | null;
   amount: number;
+  quantity: number | null;
+  unit: string | null;
+  unitPrice: number | null;
   taxAmount: number | null;
   invoiceDate: string | null;
   categoryCode: string | null;
@@ -622,6 +634,9 @@ export async function createRecordsFromBill(projectId: string, input: BillCommit
       lines: input.lines.map((l) => ({
         description: l.description,
         amount: l.amount,
+        quantity: l.quantity,
+        unit: l.unit,
+        unit_price: l.unitPrice,
         tax_amount: l.taxAmount,
         invoice_date: l.invoiceDate,
         category_code: l.categoryCode,

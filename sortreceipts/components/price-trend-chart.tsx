@@ -29,7 +29,11 @@ export default function PriceTrendChart({
 }) {
   const { t } = useI18n();
 
-  const data = item.months.map((p) => ({ month: p.month, avg: p.avg }));
+  const basis = item.basis;
+  const data = item.months.map((p) => ({
+    month: p.month,
+    price: basis === "unit_price" ? p.unit_price : p.avg,
+  }));
 
   return (
     <div className="bg-white rounded-md p-4 shadow-card">
@@ -37,7 +41,9 @@ export default function PriceTrendChart({
         <h3 className="text-sm font-semibold text-[#0F172A] truncate">{item.item_name}</h3>
         <span className="text-xs text-[#94A3B8] shrink-0">{item.merchant_name}</span>
       </div>
-      <p className="text-[11px] text-[#94A3B8] mb-3">{t("price.basis")}</p>
+      <p className="text-[11px] text-[#94A3B8] mb-3">
+        {basis === "unit_price" ? t("price.basisUnit") : t("price.basis")}
+      </p>
 
       <div className="h-52">
         <ResponsiveContainer width="100%" height="100%">
@@ -51,19 +57,21 @@ export default function PriceTrendChart({
             <YAxis
               tick={{ fontSize: 11, fill: "#64748B" }}
               tickFormatter={(v: number) =>
-                v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v.toFixed(0)
+                v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v >= 10 ? v.toFixed(0) : v.toFixed(2)
               }
             />
             <Tooltip
               formatter={(value: number) => [
                 `${currencySymbolOf(currency)}${Number(value).toFixed(2)}`,
-                t("price.avg"),
+                basis === "unit_price"
+                  ? `${t("bill.unitPrice")}${item.unit ? ` / ${item.unit}` : ""}`
+                  : t("price.avg"),
               ]}
               labelFormatter={(label: string) => `${label}`}
             />
             <Line
               type="monotone"
-              dataKey="avg"
+              dataKey="price"
               stroke="#2563EB"
               strokeWidth={2}
               dot={{ r: 3 }}
