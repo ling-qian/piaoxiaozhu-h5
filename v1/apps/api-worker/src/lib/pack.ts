@@ -22,6 +22,8 @@ export interface PackRecord {
   invoice_code: string | null;
   file_id: string | null;
   reason: string | null;
+  /** 账单明细的商品/项目名；单张小票为 null */
+  item_name?: string | null;
 }
 
 export interface PackEvidence {
@@ -107,6 +109,9 @@ const toCents = (value: number | null): number => {
 const yuan = (cents: number): number => Math.round(cents) / 100;
 
 const dateOf = (r: PackRecord): string => (r.invoice_date ? String(r.invoice_date).slice(0, 10) : "");
+
+/** 会计端的 QuickBooks CSV 与交付包 CSV 共用同一套金额与日期口径，导出给同目录的 accountant.ts */
+export { dateOf, toCents, yuan };
 
 function evidence(r: PackRecord): PackEvidence {
   return {
@@ -306,7 +311,7 @@ export function buildPack(records: PackRecord[], month: string, generatedAt: str
 }
 
 /** CSV 单元格转义：逗号、引号、换行都要包起来，否则会计导入时列会错位 */
-function csvCell(value: string | number | null): string {
+export function csvCell(value: string | number | null): string {
   if (value === null || value === undefined) return "";
   const text = String(value);
   if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
@@ -324,6 +329,7 @@ const CSV_HEADERS = [
   "Invoice No",
   "Invoice Code",
   "Note",
+  "Item",
 ];
 
 /**
@@ -351,6 +357,7 @@ export function renderPackCsv(records: PackRecord[], month: string): string {
         csvCell((r.invoice_no ?? "").trim()),
         csvCell((r.invoice_code ?? "").trim()),
         csvCell((r.reason ?? "").trim()),
+        csvCell((r.item_name ?? "").trim()),
       ].join(",")
     );
   }

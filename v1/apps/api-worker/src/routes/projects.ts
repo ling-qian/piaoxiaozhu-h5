@@ -179,6 +179,7 @@ function toResponseCompat(r: import("../db/types").InvoiceRecordRow) {
     confidence: r.confidence === null ? null : Number(r.confidence),
     raw_text: r.raw_text,
     reason: r.reason,
+    item_name: r.item_name,
     is_manual_corrected: Boolean(r.is_manual_corrected),
     created_at: r.created_at,
     updated_at: r.updated_at,

@@ -35,7 +35,10 @@ CREATE TABLE IF NOT EXISTS users (
   -- 邮件收票地址里的随机段：r-<inbox_token>@in.qianling-tech.top
   inbox_token             TEXT,
   -- 1 = 用户退订了「本月发现」邮件，定时任务跳过
-  email_opt_out           INTEGER NOT NULL DEFAULT 0
+  email_opt_out           INTEGER NOT NULL DEFAULT 0,
+  -- owner（老板，默认）/ accountant（合作会计，认领邀请码后由服务端写入）。
+  -- 会计用同一套注册登录，只是多一个只读工作台。
+  role                    TEXT NOT NULL DEFAULT 'owner'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_users_openid  ON users(openid);
 CREATE UNIQUE INDEX IF NOT EXISTS ix_users_phone   ON users(phone);
@@ -108,6 +111,9 @@ CREATE TABLE IF NOT EXISTS invoice_records (
   confidence            REAL,
   raw_text              TEXT,
   reason                TEXT,
+  -- 账单明细的商品/项目名，价格历史按它分组。
+  -- 线上库是后加的列，迁移脚本见 db/migrations/2026-11-14-item-name.sql
+  item_name             TEXT,
   is_manual_corrected   INTEGER NOT NULL DEFAULT 0,
   created_at            TEXT NOT NULL,
   updated_at            TEXT NOT NULL,
@@ -133,6 +139,9 @@ CREATE INDEX IF NOT EXISTS ix_invoice_records_fingerprint ON invoice_records(inv
 -- 报表与筛选最常用的组合（项目 + 方向 + 日期），避免全表扫
 CREATE INDEX IF NOT EXISTS ix_invoice_records_report
   ON invoice_records(project_id, direction, invoice_date);
+-- 价格历史按「项目 + 供应商 + 日期」取数
+CREATE INDEX IF NOT EXISTS ix_invoice_records_project_merchant
+  ON invoice_records(project_id, merchant_name, invoice_date);
 
 -- ---------------------------------------------------------------- 积分
 CREATE TABLE IF NOT EXISTS quota_logs (
@@ -223,9 +232,14 @@ CREATE TABLE IF NOT EXISTS partners (
   contact     TEXT,
   note        TEXT,
   status      TEXT NOT NULL DEFAULT 'active',
-  created_at  TEXT NOT NULL
+  created_at  TEXT NOT NULL,
+  -- 认领时校验的预留邮箱；为空表示不校验
+  email       TEXT,
+  -- 认领后的账号。NULL = 还没人认领，唯一索引允许多个 NULL
+  user_id     TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_partners_status ON partners(status);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_partners_user ON partners(user_id);
 
 CREATE TABLE IF NOT EXISTS referrals (
   user_id       TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

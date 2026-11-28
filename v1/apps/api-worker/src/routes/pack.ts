@@ -21,9 +21,9 @@ const router = new Hono<{ Bindings: Env; Variables: { user: UserRow } }>();
 
 /** 交付包要的列，不用 SELECT *：正文与文件路径这些字段不参与计算 */
 const RECORD_COLUMNS = `id, direction, amount, tax_amount, invoice_date, merchant_name,
-  category_l1, category_l2, invoice_no, invoice_code, file_id, reason`;
+  category_l1, category_l2, invoice_no, invoice_code, file_id, reason, item_name`;
 
-async function assertProject(db: D1Database, projectId: string, userId: string) {
+export async function assertProject(db: D1Database, projectId: string, userId: string) {
   const row = await db
     .prepare("SELECT id, name, currency FROM projects WHERE id = ? AND user_id = ?")
     .bind(projectId, userId)
@@ -45,13 +45,22 @@ function assertCanExport(u: UserRow): void {
   }
 }
 
-function resolveMonth(raw: string | undefined | null): string {
+/** 月份参数校验。会计端复用同一套，避免两个入口对非法月份给出不同状态码 */
+export function resolveMonth(raw: string | undefined | null): string {
   if (!raw) return previousMonth();
   if (!isMonthKey(raw)) throw badRequest("month 格式应为 YYYY-MM");
   return raw;
 }
 
-async function loadRecords(db: D1Database, projectId: string, userId: string): Promise<PackRecord[]> {
+/**
+ * 项目的全部记录。按 user_id 过滤是给「我的项目」用的；
+ * 会计端已经先校验了项目归属，传客户的 user_id 即可复用同一条取数逻辑。
+ */
+export async function loadRecords(
+  db: D1Database,
+  projectId: string,
+  userId: string
+): Promise<PackRecord[]> {
   const { results } = await db
     .prepare(`SELECT ${RECORD_COLUMNS} FROM invoice_records WHERE project_id = ? AND user_id = ?`)
     .bind(projectId, userId)

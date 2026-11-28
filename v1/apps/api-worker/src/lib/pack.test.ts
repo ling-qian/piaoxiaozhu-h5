@@ -143,6 +143,15 @@ describe("renderPackCsv", () => {
     expect(csv).toContain('"line1\nline2"');
   });
 
+  it("商品名写入 Item 列", () => {
+    const csv = renderPackCsv([rec({ item_name: "鸡蛋 30枚" })], "2026-10");
+    const [header = "", row = ""] = csv.replace("\uFEFF", "").trim().split("\r\n");
+
+    expect(header.endsWith(",Item")).toBe(true);
+    // 最后一列就是 item_name，不从 Note（reason）反推
+    expect(row.endsWith("鸡蛋 30枚")).toBe(true);
+  });
+
   it("只导出本月记录", () => {
     const csv = renderPackCsv(
       [rec({ id: "a" }), rec({ id: "b", invoice_date: "2026-09-01", merchant_name: "Old" })],

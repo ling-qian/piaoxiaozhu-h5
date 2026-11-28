@@ -77,6 +77,44 @@ Rules:
 - raw_text: transcribe the text you can see, one line per row.`;
 }
 
+/**
+ * 已经明确拒过 `response_format` 的服务商（key 见 recognizeViaLLM 里的 jsonModeKey）。
+ *
+ * 只存进程内：isolate 重启后重新探测一次，成本是一次 400。
+ */
+const JSON_MODE_REJECTED = new Set<string>();
+
+function rejectsJsonMode(status: number, text: string): boolean {
+  if (status !== 400 && status !== 422) return false;
+  return /response_format|json[_ ]?object|json mode|structured output/i.test(text);
+}
+
+/** 模型输出的形状。字段全可选：模型可能漏，缺失的按 null 处理 */
+type ParsedReceipt = Partial<OcrRaw> & {
+  category?: { code?: string; l1?: string; l2?: string; confidence?: number; reason?: string };
+};
+
+/**
+ * 解析模型输出，解不出来返回 null。
+ *
+ * 带 response_format 时基本是纯 JSON；服务商降级后模型可能在前后多说一句，
+ * 所以第二个候选是从第一个 `{` 到最后一个 `}` 的切片。
+ */
+function parseReceiptJson(content: string): ParsedReceipt | null {
+  const cleaned = content.replace(/```(?:json)?\s*/g, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  const candidates = start >= 0 && end > start ? [cleaned, cleaned.slice(start, end + 1)] : [cleaned];
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate) as ParsedReceipt;
+    } catch {
+      // 试下一个候选
+    }
+  }
+  return null;
+}
+
 export async function recognizeViaLLM(imageUrl: string, env: {
   LLM_BASE_URL: string;
   LLM_MODEL_NAME: string;
@@ -98,6 +136,40 @@ export async function recognizeViaLLM(imageUrl: string, env: {
 
   const url = `${env.LLM_BASE_URL.replace(/\/+$/, "")}/chat/completions`;
 
+  /** 按 baseUrl+模型名分组，换模型会重新探测 */
+  const jsonModeKey = `${url}|${env.LLM_MODEL_NAME}`;
+
+  /**
+   * 单次请求。`jsonMode=true` 时要求服务商走结构化输出。
+   *
+   * 用 `json_object` 而不是完整 json_schema：OpenAI 兼容端点对它支持面更广，
+   * 字段结构已经写在提示词里，够用。
+   */
+  const post = (jsonMode: boolean) =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${env.LLM_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: env.LLM_MODEL_NAME,
+        temperature: 0,
+        max_tokens: 1200,
+        ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: buildPrompt(locale) },
+              { type: "image_url", image_url: { url: imageUrl } },
+            ],
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(120_000),
+    });
+
   // 共享出口 IP 的限流按时间窗口放行，退避重试常能过。
   // 但服务商的网关（Cloudflare 1015）是按 IP 累计的：短时间内连打反而
   // 把窗口越推越远，所以只重试一次，间隔拉到 8 秒。
@@ -109,28 +181,18 @@ export async function recognizeViaLLM(imageUrl: string, env: {
 
     let resp: Response;
     try {
-      resp = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${env.LLM_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model: env.LLM_MODEL_NAME,
-          temperature: 0,
-          max_tokens: 1200,
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: buildPrompt(locale) },
-                { type: "image_url", image_url: { url: imageUrl } },
-              ],
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(120_000),
-      });
+      resp = await post(!JSON_MODE_REJECTED.has(jsonModeKey));
+
+      // 服务商不认 response_format 时，去掉参数立刻重发一次。
+      // 这次重发不占退避次数：不是限流，等 8 秒没有意义。
+      if (!resp.ok && !JSON_MODE_REJECTED.has(jsonModeKey) && (resp.status === 400 || resp.status === 422)) {
+        const probe = (await resp.clone().text()).slice(0, 300);
+        if (rejectsJsonMode(resp.status, probe)) {
+          JSON_MODE_REJECTED.add(jsonModeKey);
+          console.error("[ocr-vision] 服务商不支持 response_format，去掉该参数重发:", probe);
+          resp = await post(false);
+        }
+      }
     } catch (e) {
       const isTimeout = e instanceof Error && /timeout|abort/i.test(e.message);
       return {
@@ -149,14 +211,9 @@ export async function recognizeViaLLM(imageUrl: string, env: {
         usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
       };
       const content = body.choices?.[0]?.message?.content ?? "";
-      const jsonText = content.replace(/```(?:json)?\s*/g, "").trim();
-      let parsed: Partial<OcrRaw> & {
-        category?: { code?: string; l1?: string; l2?: string; confidence?: number; reason?: string };
-      };
-      try {
-        parsed = JSON.parse(jsonText);
-      } catch {
-        console.error("[ocr-vision] 模型输出不是合法 JSON:", jsonText.slice(0, 300));
+      const parsed = parseReceiptJson(content);
+      if (!parsed) {
+        console.error("[ocr-vision] 模型输出不是合法 JSON:", content.slice(0, 300));
         return {
           ok: false,
           failure: "bad_response",

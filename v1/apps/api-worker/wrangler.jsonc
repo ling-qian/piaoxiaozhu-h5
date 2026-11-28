@@ -26,6 +26,17 @@
   "observability": { "enabled": true },
 
   /**
+   * 主动外发（冷邮件、运营通知）。
+   *
+   * 这个绑定只有在控制台 Email Sending 里把域名 onboard 之后才生效。
+   * 发件地址必须逐个列出来：漏写会直接发不出去，比运行时校验更难配错。
+   * 注册验证码仍走 Resend（EMAIL_FROM），两条线互不影响。
+   */
+  "send_email": [
+    { "name": "SEND_EMAIL", "allowed_sender_addresses": ["clark@qianling-tech.top"] }
+  ],
+
+  /**
    * 定时对账。PayPal 回跳可能根本不会发生（用户关掉标签页），
    * 每小时扫一遍停在 pending 的订单，钱扣了就补发货。
    */

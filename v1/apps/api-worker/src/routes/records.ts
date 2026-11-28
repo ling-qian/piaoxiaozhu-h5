@@ -48,6 +48,8 @@ function toPayload(r: InvoiceRecordRow) {
     confidence: r.confidence === null ? null : Number(r.confidence),
     raw_text: r.raw_text,
     reason: r.reason,
+    // 账单明细的商品名，价格历史按它分组；单张小票为 null
+    item_name: r.item_name,
     is_manual_corrected: Boolean(r.is_manual_corrected),
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -381,11 +383,11 @@ router.post("/records/batch", async (c) => {
            id, project_id, file_id, user_id, direction, merchant_name, tax_no,
            amount, tax_amount, invoice_date, invoice_code, invoice_no,
            category_code, category_l1, category_l2, confidence, raw_text, reason,
-           is_manual_corrected, created_at, updated_at,
+           item_name, is_manual_corrected, created_at, updated_at,
            invoice_fingerprint, fingerprint_strength, duplicate_of,
            verify_status, verify_detail, verify_checked_at, line_no
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?,
-                   ?, ?, NULL, ?, ?, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                   0, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
       ).bind(
         id,
         projectId,
@@ -405,6 +407,8 @@ router.post("/records/batch", async (c) => {
         line.confidence,
         // 原始文字只挂在第一行，避免 20 行各存一份同样的全文
         body?.raw_text && ids.length === 1 ? String(body.raw_text) : null,
+        // reason 留给「异常原因」，对账单里原本塞的商品名改存到 item_name
+        null,
         line.description,
         ts,
         ts,
@@ -458,6 +462,7 @@ router.patch("/records/:id", async (c) => {
     ["confidence", body?.confidence],
     ["raw_text", body?.raw_text],
     ["reason", body?.reason],
+    ["item_name", body?.item_name],
   ];
 
   const sets: string[] = [];

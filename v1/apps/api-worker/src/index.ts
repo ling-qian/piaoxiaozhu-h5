@@ -28,7 +28,10 @@ import dodoPaymentRoutes from "./routes/payments-dodo";
 import interestRoutes from "./routes/interest";
 import packRoutes from "./routes/pack";
 import salesRoutes from "./routes/sales";
+import priceHistoryRoutes from "./routes/price-history";
 import emailRoutes from "./routes/email";
+import accountantRoutes from "./routes/accountant";
+import partnerRoutes from "./routes/partner";
 import { maybeRunScheduledDigest } from "./lib/digest";
 import { handleInboundEmail } from "./lib/mail-router";
 
@@ -115,7 +118,11 @@ app.route("/api", dodoPaymentRoutes);
 app.route("/api", interestRoutes);
 app.route("/api", packRoutes);
 app.route("/api", salesRoutes);
+app.route("/api", priceHistoryRoutes);
 app.route("/api", emailRoutes);
+// 会计工作台只注册 GET；/partner/claim 是会计绑定自己账号的唯一写入口
+app.route("/api", accountantRoutes);
+app.route("/api", partnerRoutes);
 
 // 兜底 404 也用统一结构，避免前端拿到 HTML 报错页
 app.notFound((c) => c.json({ detail: `接口不存在：${c.req.method} ${c.req.path}` }, 404));

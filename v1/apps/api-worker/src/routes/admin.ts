@@ -22,6 +22,7 @@ import type { Env } from "../env";
 import { badRequest, forbidden, notFound, serverError, unauthorized } from "../lib/http";
 import { sameHash } from "../lib/email-code";
 import { generatePartnerCode } from "../lib/partners";
+import { sendOutboundMail } from "../lib/outbound-mail";
 import { WECHAT_DISABLED_MESSAGE, isIntlDeployment } from "../lib/region";
 import { nowIso } from "../lib/time";
 
@@ -283,7 +284,7 @@ router.get("/admin/points", async (c) => {
 router.get("/admin/partners", async (c) => {
   requireAdmin(c);
   const { results } = await c.env.DB.prepare(
-    `SELECT p.code, p.name, p.contact, p.note, p.status, p.created_at,
+    `SELECT p.code, p.name, p.contact, p.note, p.status, p.created_at, p.email, p.user_id,
             (SELECT COUNT(*) FROM referrals r WHERE r.partner_code = p.code) AS signups,
             (SELECT COUNT(DISTINCT o.user_id)
                FROM referrals r JOIN orders o ON o.user_id = r.user_id
@@ -303,6 +304,8 @@ router.get("/admin/partners", async (c) => {
     note: string | null;
     status: string;
     created_at: string;
+    email: string | null;
+    user_id: string | null;
     signups: number;
     paid_users: number;
     paid_orders: number;
@@ -316,6 +319,9 @@ router.get("/admin/partners", async (c) => {
     note: p.note,
     status: p.status,
     created_at: p.created_at,
+    email: p.email,
+    // 已认领的合作方可以登录工作台；邀请链接是否已生效看这个
+    claimed: !!p.user_id,
     signups: Number(p.signups ?? 0),
     paid_users: Number(p.paid_users ?? 0),
     paid_orders: Number(p.paid_orders ?? 0),
@@ -371,6 +377,8 @@ router.post("/admin/partners", async (c) => {
   const name = String(body?.name ?? "").trim().slice(0, 60);
   const contact = String(body?.contact ?? "").trim().slice(0, 120) || null;
   const note = String(body?.note ?? "").trim().slice(0, 200) || null;
+  // 预留邮箱用于会计认领时核对身份；留空表示不校验
+  const email = String(body?.email ?? "").trim().toLowerCase().slice(0, 120) || null;
   if (!name) throw badRequest("合作方名称不能为空");
 
   const ts = nowIso();
@@ -384,10 +392,10 @@ router.post("/admin/partners", async (c) => {
 
     try {
       await c.env.DB.prepare(
-        `INSERT INTO partners (code, name, contact, note, status, created_at)
-         VALUES (?, ?, ?, ?, 'active', ?)`
+        `INSERT INTO partners (code, name, contact, note, status, created_at, email)
+         VALUES (?, ?, ?, ?, 'active', ?, ?)`
       )
-        .bind(code, name, contact, note, ts)
+        .bind(code, name, contact, note, ts, email)
         .run();
     } catch (e) {
       // 唯一键冲突说明两次生成撞上了，换一个再试
@@ -413,6 +421,43 @@ router.post("/admin/partners", async (c) => {
   }
 
   throw serverError("生成推荐码失败，请重试");
+});
+
+/**
+ * 发一封运营邮件。
+ *
+ * 只给冷邮件批处理脚本用，不对外。正文由调用方拼好传进来——
+ * 模板放在文档里而不是代码里，改文案不用重新部署。
+ *
+ * 一次一封而不是批量：发信节奏由脚本控制（间隔、每日上限），
+ * 服务端只负责「把这封发出去」，出问题也容易定位到具体收件人。
+ */
+router.post("/admin/mail", async (c) => {
+  requireAdmin(c);
+
+  const body = (await c.req.json<any>().catch(() => ({}))) as {
+    to?: unknown;
+    subject?: unknown;
+    text?: unknown;
+    replyTo?: unknown;
+  };
+
+  const to = String(body.to ?? "").trim();
+  const subject = String(body.subject ?? "").trim();
+  const text = String(body.text ?? "");
+  const replyTo = String(body.replyTo ?? "").trim() || undefined;
+
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw badRequest("收件地址不合法");
+  if (!subject) throw badRequest("subject 不能为空");
+  if (!text.trim()) throw badRequest("text 不能为空");
+  if (subject.length > 200) throw badRequest("subject 过长");
+  if (text.length > 20_000) throw badRequest("正文过长");
+  if (replyTo && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(replyTo)) throw badRequest("replyTo 不合法");
+
+  await sendOutboundMail(c.env, { to, subject, text, replyTo });
+
+  console.log(`[admin] 已发信 to=${to} subject=${subject.slice(0, 40)}`);
+  return c.json({ ok: true, to });
 });
 
 /**

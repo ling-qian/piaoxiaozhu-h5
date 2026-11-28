@@ -110,4 +110,76 @@ describe("recognizeViaLLM", () => {
     const r = await recognizeViaLLM("https://cos.example.com/img.jpg?sig=1", ENV);
     expect(r.data!.category).toBeNull();
   });
+
+  it("请求体默认带 response_format=json_object", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ choices: [{ message: { content: GOOD_JSON } }] }), { status: 200 });
+      })
+    );
+
+    const r = await recognizeViaLLM("https://cos.example.com/img.jpg?sig=1", ENV);
+    expect(r.ok).toBe(true);
+    expect(bodies[0]!.response_format).toEqual({ type: "json_object" });
+  });
+
+  it("服务商 400 拒 response_format 时去掉参数立刻重发", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        if (bodies.length === 1) {
+          return new Response(
+            JSON.stringify({ error: { message: "Unsupported parameter: 'response_format' is not supported" } }),
+            { status: 400 }
+          );
+        }
+        return new Response(JSON.stringify({ choices: [{ message: { content: GOOD_JSON } }] }), { status: 200 });
+      })
+    );
+
+    // 用独立模型名，避免模块级的「已拒绝」标记影响其他用例
+    const r = await recognizeViaLLM("https://cos.example.com/img.jpg?sig=1", {
+      ...ENV,
+      LLM_MODEL_NAME: "test-vision-nojson",
+    });
+
+    expect(r.ok).toBe(true);
+    expect(bodies.length).toBe(2);
+    expect(bodies[0]!.response_format).toEqual({ type: "json_object" });
+    expect(bodies[1]!.response_format).toBeUndefined();
+  });
+
+  it("拒过一次后直接不带 response_format，不再多打一次 400", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ choices: [{ message: { content: GOOD_JSON } }] }), { status: 200 });
+      })
+    );
+
+    const r = await recognizeViaLLM("https://cos.example.com/img.jpg?sig=1", {
+      ...ENV,
+      LLM_MODEL_NAME: "test-vision-nojson",
+    });
+
+    expect(r.ok).toBe(true);
+    expect(bodies.length).toBe(1);
+    expect(bodies[0]!.response_format).toBeUndefined();
+  });
+
+  it("模型在 JSON 前后多说一句也能解析", async () => {
+    mockFetch(200, {
+      choices: [{ message: { content: `这是识别结果：\n${GOOD_JSON}\n以上。` } }],
+    });
+    const r = await recognizeViaLLM("https://cos.example.com/img.jpg?sig=1", ENV);
+    expect(r.ok).toBe(true);
+    expect(r.data!.merchantName).toBe("GOLDEN WOK CAFE");
+  });
 });

@@ -24,6 +24,8 @@ router.get("/me", async (c) => {
     plan_code: u.plan_code,
     created_at: u.created_at,
     plan_expires_at: u.plan_expires_at,
+    // 前端据此决定工作台里显示绑定表单还是客户列表；不做路由级阻断
+    role: u.role ?? "owner",
     // 邮件提醒开关。退订链接只会写 1，没有反向入口，所以会员页要读它才能显示真实状态。
     email_opt_out: u.email_opt_out ?? 0,
   });

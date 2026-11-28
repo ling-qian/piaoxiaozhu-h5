@@ -73,6 +73,18 @@ export interface Env {
   RESEND_API_KEY?: string;
   /** 发件人，形如 `SortReceipts <no-reply@example.com>`，域名必须在 Resend 里验证过 */
   EMAIL_FROM?: string;
+
+  // ── 主动外发（运营邮件）──
+  /**
+   * Cloudflare `send_email` 绑定，用于冷邮件这类主动外发。
+   *
+   * 和 Resend 那条线分开：验证码走 Resend，运营邮件走这里。
+   * 一边被投诉不该拖累另一边的送达率——这是当初选两条通道的唯一理由。
+   * 未配置时 `/api/admin/mail` 返回 503，不会静默失败。
+   */
+  SEND_EMAIL?: { send: (message: unknown) => Promise<unknown> };
+  /** 发件地址，形如 `clark@qianling-tech.top`。必须出现在 send_email 的 allowed_sender_addresses 里 */
+  MAIL_FROM?: string;
   /**
    * 邮件收票地址的域名，形如 `in.qianling-tech.top`。
    *

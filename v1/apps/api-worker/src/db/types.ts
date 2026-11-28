@@ -21,6 +21,8 @@ export interface UserRow {
   inbox_token?: string | null;
   /** 1 = 已退订「本月发现」邮件 */
   email_opt_out?: number;
+  /** owner（老板）/ accountant（合作会计）。认领邀请码后由服务端写入 */
+  role: string;
 }
 
 export interface ProjectRow {
@@ -53,6 +55,8 @@ export interface InvoiceRecordRow {
   confidence: number | null;
   raw_text: string | null;
   reason: string | null;
+  /** 账单明细的商品/项目名；单张小票为 null */
+  item_name: string | null;
   is_manual_corrected: number;
   created_at: string;
   updated_at: string;
@@ -92,6 +96,10 @@ export interface PartnerRow {
   note: string | null;
   status: string;
   created_at: string;
+  /** 认领时校验的预留邮箱；为空不校验 */
+  email: string | null;
+  /** 认领后的账号，NULL 表示未认领 */
+  user_id: string | null;
 }
 
 /** 注册归因：一个用户只记一次来源，后注册的覆盖没有意义 */
