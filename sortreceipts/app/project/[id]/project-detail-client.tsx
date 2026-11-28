@@ -4,6 +4,7 @@ import { currencySymbolOf, formatMoney, SUPPORTED_CURRENCIES } from "@/lib/curre
 import { useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import PageHeader from "@/components/page-header";
+import PriceHistoryCard from "@/components/price-history-card";
 import StatCard from "@/components/stat-card";
 import RecordCard from "@/components/record-card";
 import TabBar from "@/components/tab-bar";
@@ -12,6 +13,7 @@ import { CATEGORIES, categoryLabel } from "@/lib/constants";
 import { deleteRecord, getRecords } from "@/lib/actions/record-actions";
 import { deleteProject, updateProjectCurrency } from "@/lib/actions/project-actions";
 import type { Finding, ProjectFindings } from "@/lib/actions/project-actions";
+import type { PriceHistory } from "@/lib/actions/price-actions";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/lib/i18n";
 import { RecordItem } from "@/types/record";
@@ -39,6 +41,7 @@ export default function ProjectDetailClient({
   initialRecords,
   initialNextCursor,
   findings,
+  priceHistory,
 }: {
   projectId: string;
   /** 项目记账币种，金额显示按它走 */
@@ -48,6 +51,8 @@ export default function ProjectDetailClient({
   initialNextCursor: string | null;
   /** 本月异常，取不到时为 null，整张卡不显示 */
   findings: ProjectFindings | null;
+  /** 供应商价格历史，取不到时为 null，卡片改为空态提示 */
+  priceHistory: PriceHistory | null;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -234,6 +239,8 @@ export default function ProjectDetailClient({
             t={t}
           />
         )}
+        {/* 供应商价格：同一商品按月对比，回答「这家是不是涨价了」 */}
+        <PriceHistoryCard projectId={projectId} history={priceHistory} />
 
         {/* AI 经营分析入口 */}
         <AnalysisEntry projectId={projectId} t={t} />

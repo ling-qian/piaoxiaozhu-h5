@@ -136,6 +136,32 @@ export function SectionList({ sections }: { sections: DocSection[] }) {
               </table>
             </div>
           )}
+          {s.links && (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              {s.links.map((l) =>
+                l.href.endsWith(".csv") || l.href.includes(".csv?") ? (
+                  <a
+                    key={l.href}
+                    href={l.href}
+                    download
+                    className="rounded-full border border-[#2563EB] px-4 py-2 text-sm font-semibold text-[#2563EB] transition-colors hover:bg-[#EFF6FF]"
+                  >
+                    {l.label}
+                    {l.note && <span className="ml-2 text-xs font-normal text-[#64748B]">{l.note}</span>}
+                  </a>
+                ) : (
+                  <Link
+                    key={l.href}
+                    href={l.href}
+                    className="rounded-full bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+                  >
+                    {l.label}
+                    {l.note && <span className="ml-2 text-xs font-normal text-white/80">{l.note}</span>}
+                  </Link>
+                )
+              )}
+            </div>
+          )}
         </section>
       ))}
     </>

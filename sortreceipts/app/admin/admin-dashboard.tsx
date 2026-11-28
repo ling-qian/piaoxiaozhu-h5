@@ -59,6 +59,8 @@ interface PartnerItem {
   note: string | null;
   status: string;
   created_at: string;
+  email: string | null;
+  claimed: boolean;
   signups: number;
   paid_users: number;
   paid_orders: number;
@@ -114,6 +116,7 @@ export default function AdminDashboard() {
 
   const [partnerName, setPartnerName] = useState("");
   const [partnerContact, setPartnerContact] = useState("");
+  const [partnerEmail, setPartnerEmail] = useState("");
   const [partnerBusy, setPartnerBusy] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
@@ -190,7 +193,7 @@ export default function AdminDashboard() {
       const res = await fetch("/api/admin/partners", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, contact: partnerContact.trim() }),
+        body: JSON.stringify({ name, contact: partnerContact.trim(), email: partnerEmail.trim() }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -199,6 +202,7 @@ export default function AdminDashboard() {
       }
       setPartnerName("");
       setPartnerContact("");
+      setPartnerEmail("");
       await load("partners");
     } catch {
       setError(t("admin.networkError"));
@@ -209,7 +213,8 @@ export default function AdminDashboard() {
 
   async function copyPartnerLink(code: string) {
     try {
-      await navigator.clipboard.writeText(`${window.location.origin}/r/${code}`);
+      // 会计用这个链接注册或登录后自动认领账号，比推荐码 /r/CODE 多一步绑定
+      await navigator.clipboard.writeText(`${window.location.origin}/partner/join?code=${code}`);
       setCopiedCode(code);
       setTimeout(() => setCopiedCode((c) => (c === code ? null : c)), 1500);
     } catch {
@@ -464,6 +469,14 @@ export default function AdminDashboard() {
                 maxLength={120}
                 className="w-full rounded-lg bg-[#F8FAFC] px-3 py-2 text-sm outline-none"
               />
+              <input
+                value={partnerEmail}
+                onChange={(e) => setPartnerEmail(e.target.value)}
+                placeholder={t("admin.partnerEmailPlaceholder")}
+                maxLength={120}
+                type="email"
+                className="w-full rounded-lg bg-[#F8FAFC] px-3 py-2 text-sm outline-none"
+              />
               <button
                 type="submit"
                 disabled={partnerBusy || !partnerName.trim()}
@@ -488,13 +501,14 @@ export default function AdminDashboard() {
                     </div>
                     <p className="text-[11px] text-[#64748B] mt-0.5">
                       {p.contact || "—"} · <span suppressHydrationWarning>{shortTime(p.created_at)}</span>
+                      {p.email ? ` · ${p.email}` : ""}
                     </p>
 
                     <div className="flex items-center gap-2 mt-2">
                       <span className="text-xs px-2 py-1 rounded bg-[#EFF6FF] text-[#2563EB] font-mono">
                         {p.code}
                       </span>
-                      <span className="text-[11px] text-[#64748B] truncate">/r/{p.code}</span>
+                      <span className="text-[11px] text-[#64748B] truncate">/partner/join?code={p.code}</span>
                       <button
                         onClick={() => copyPartnerLink(p.code)}
                         className="ml-auto shrink-0 text-[11px] px-2 py-1 rounded bg-[#F8FAFC] text-[#475569]"
@@ -502,6 +516,9 @@ export default function AdminDashboard() {
                         {copiedCode === p.code ? t("pack.copied") : t("admin.partnerLink")}
                       </button>
                     </div>
+                    {p.claimed && (
+                      <p className="text-[11px] text-[#059669] mt-1">{t("admin.partnerClaimed")}</p>
+                    )}
 
                     <div className="grid grid-cols-4 gap-2 mt-2 text-center">
                       {[

@@ -150,6 +150,7 @@ function passThrough(req: NextRequest, pathname: string) {
  * 既浪费抓取预算，也让人以为站点到处都要登录。
  */
 const PROTECTED_PREFIXES = [
+  "/accountant",
   "/analysis",
   "/ask",
   "/bill",
@@ -157,6 +158,7 @@ const PROTECTED_PREFIXES = [
   "/member",
   "/mine",
   "/pack",
+  "/partner",
   "/points",
   "/project",
   "/quick-entry",
@@ -213,8 +215,9 @@ export default function middleware(req: NextRequest) {
 
   if (!hasSession && isProtected(pathname)) {
     const loginUrl = new URL("/auth/login", req.url);
-    // 带上原路径，登录后能回到用户本来想看的地方
-    loginUrl.searchParams.set("callbackUrl", pathname);
+    // 带上原路径，登录后能回到用户本来想看的地方。
+    // 查询串也要带：/partner/join?code=XXXX 丢了 code 就等于白登录一次。
+    loginUrl.searchParams.set("callbackUrl", `${pathname}${req.nextUrl.search}`);
     const res = NextResponse.redirect(loginUrl);
     // 匿名访问带 ref 或 UTM 的页面时先把来源存下来，注册仍然能归因
     if (ref) setRefCookie(res, ref);

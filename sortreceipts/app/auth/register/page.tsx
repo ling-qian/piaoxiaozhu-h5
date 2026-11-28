@@ -109,7 +109,12 @@ export default function RegisterPage() {
       return;
     }
     showToast(t("auth.registerSuccess"), "success");
-    router.push("/auth/login");
+    // 从邀请链接注册的会计要回到 /partner/join 完成认领，不能停在首页
+    const callback = new URLSearchParams(window.location.search).get("callbackUrl") ?? "";
+    const safe = callback.startsWith("/") && !callback.startsWith("//");
+    router.push(
+      safe ? `/auth/login?callbackUrl=${encodeURIComponent(callback)}` : "/auth/login"
+    );
   }
 
   return (

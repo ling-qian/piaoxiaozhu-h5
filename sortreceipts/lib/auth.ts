@@ -21,6 +21,8 @@ export interface SessionUser {
   id: string;
   email: string | null;
   name: string | null;
+  /** owner / accountant。会计工作台据此决定显示绑定表单还是客户列表 */
+  role: string;
 }
 
 /**
@@ -38,12 +40,14 @@ export async function auth(): Promise<{ user: SessionUser } | null> {
       id: string;
       email: string | null;
       nickname: string | null;
+      role?: string;
     }>("/api/me");
     return {
       user: {
         id: me.id,
         email: me.email,
         name: me.nickname,
+        role: me.role ?? "owner",
       },
     };
   } catch (e) {

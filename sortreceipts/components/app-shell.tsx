@@ -15,6 +15,7 @@ import { usePathname } from "next/navigation";
 import DesktopSidebar from "./desktop-sidebar";
 
 const APP_PATHS = [
+  "/accountant",
   "/analysis",
   "/ask",
   "/bill",

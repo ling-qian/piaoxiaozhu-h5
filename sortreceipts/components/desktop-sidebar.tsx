@@ -71,6 +71,22 @@ export default function DesktopSidebar() {
       </nav>
 
       <div className="space-y-1 border-t border-[#E2E8F0] px-1 pt-3 pb-2">
+        {/* 会计入口不做 role 条件渲染：没绑定的账号点进来看到的是绑定表单，
+            而不是一个什么都没有的空工作台 */}
+        <Link
+          href="/accountant"
+          className={`flex items-center gap-3 rounded-sm px-3 py-2.5 text-sm font-medium transition-colors ${
+            isNavActive("/accountant", pathname)
+              ? "bg-brand-bg font-semibold text-brand"
+              : "text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+          }`}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M7 9h10M7 13h4M7 17h7" />
+          </svg>
+          {t("acct.nav")}
+        </Link>
         <Link
           href="/member"
           className="flex items-center gap-3 rounded-sm px-3 py-2.5 text-sm font-medium text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"

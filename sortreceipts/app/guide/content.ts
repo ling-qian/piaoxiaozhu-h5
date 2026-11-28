@@ -23,6 +23,15 @@ export interface DocSection {
   paragraphs?: string[];
   bullets?: string[];
   table?: { head: string[]; rows: string[][] };
+  /** 下载或跳转按钮，渲染在小节正文之后。站内链接走路由，`.csv` 走浏览器下载 */
+  links?: DocLink[];
+}
+
+export interface DocLink {
+  label: string;
+  href: string;
+  /** 按钮后面的一句小字说明 */
+  note?: string;
 }
 
 export interface DocFaq {

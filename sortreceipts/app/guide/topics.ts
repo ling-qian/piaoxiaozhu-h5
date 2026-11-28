@@ -551,6 +551,221 @@ export const TOPICS: DocTopic[] = [
       },
     ],
   },
+  {
+    slug: "qbo-template",
+    title: {
+      en: "Free QuickBooks CSV template for restaurant receipts",
+      zh: "餐厅票据的 QuickBooks CSV 模板（免费下载）",
+    },
+    summary: {
+      en: "Two downloadable CSV templates — three columns for QuickBooks Online's bank import, six columns for QuickBooks Desktop and Xero — plus the eight restaurant cost categories and the five errors that make an import fail.",
+      zh: "两个可直接下载的 CSV 模板：三列版给 QuickBooks Online 的银行流水导入，六列版给桌面版 QuickBooks 与 Xero；另附八类餐饮成本对照表和五种最常见的导入失败原因。",
+    },
+    sections: {
+      en: [
+        {
+          title: "Download the template",
+          lead: "Delete the three sample rows, paste your month, import. No sign-up.",
+          paragraphs: [
+            "Both files are UTF-8 with BOM and use CRLF line endings — what QuickBooks and Excel expect. Opening and re-saving them in Excel can change the encoding; if an import rejects the file, download it again instead of re-saving.",
+            "The three-column version is the one QuickBooks Online accepts for a bank-statement style import. The six-column version adds Vendor, Class and Account for QuickBooks Desktop and Xero; both still need those columns mapped once in their own import screen.",
+          ],
+          links: [
+            { label: "3-column CSV", href: "/tools/qbo-template.csv", note: "for QBO bank import" },
+            { label: "6-column CSV", href: "/tools/qbo-template.csv?format=full", note: "for Desktop and Xero" },
+          ],
+        },
+        {
+          title: "What the three columns must contain",
+          lead: "Date, description, amount — and each one has a specific way of breaking the import.",
+          table: {
+            head: ["Column", "What to put", "What breaks the import"],
+            rows: [
+              ["Date", "YYYY-MM-DD, the invoice date — not the day you paid", "An empty or invalid date rejects the whole file"],
+              ["Description", "Vendor, then cost category, then invoice number", "Amounts or dates inside the text; long text is truncated"],
+              ["Amount", "Numbers only, two decimals; expenses are negative", "Currency symbols, thousands separators, or expenses typed as positive"],
+            ],
+          },
+          paragraphs: [
+            "Rows are read in date order. The negative sign is not a style preference: QuickBooks reads it to decide whether money left the account or came in, and a flipped sign turns a purchase into revenue.",
+          ],
+        },
+        {
+          title: "The eight restaurant cost categories",
+          lead: "One line per category, worded the way a bookkeeper files them.",
+          table: {
+            head: ["Category", "What goes there", "Typical documents"],
+            rows: [
+              ["Food & ingredients", "Produce, meat, dairy, dry goods, drinks", "Wholesaler invoices, butcher, dairy, beverage distributor"],
+              ["Payroll", "Wages, contractors, agency staff", "Payroll reports, contractor invoices"],
+              ["Rent", "Rent, lease, storage", "Landlord invoice, lease statement"],
+              ["Utilities", "Electricity, water, gas, internet, phone", "Utility bills, telecom invoices"],
+              ["Platform fees", "Delivery commissions, card processing", "DoorDash, Uber Eats, Stripe statements"],
+              ["Advertising", "Ads, flyers, social media boosts", "Ad platform invoices, printer receipts"],
+              ["Office supplies", "Packaging, printing, cleaning stock", "Packaging supplier, stationery"],
+              ["Other", "Anything that fits none of the above — say what it was in the note", "One-off purchases"],
+            ],
+          },
+          paragraphs: [
+            "The template does not require these eight lines. They are here because a restaurant's month is only readable if the same kind of purchase lands in the same line every month; a category per supplier produces a report nobody can compare to last month.",
+          ],
+        },
+        {
+          title: "Write descriptions the way a bookkeeper reads them",
+          lead: "Vendor first, category second, invoice number last.",
+          paragraphs: [
+            "A bookkeeper scanning a bank statement recognises the vendor first, then checks the category, then matches the invoice number. The order matters for the same reason phone numbers are grouped: the eye lands on the first block.",
+            "Keep it under 100 characters. Long descriptions get truncated, and a cut-off vendor name is worse than a short one — the match fails and someone fixes the row by hand.",
+          ],
+        },
+        {
+          title: "Five import failures and their fixes",
+          lead: "Most rejected imports are one of these five, and none of them is a QuickBooks bug.",
+          table: {
+            head: ["What you see", "Cause", "Fix"],
+            rows: [
+              ["Expenses show as income", "Amount typed positive", "Make every expense negative; income stays positive"],
+              ["The whole file is rejected", "A row with an empty or invalid date", "Fill the date or delete the row — the file, not the row, is rejected"],
+              ["Amounts land as text", "Currency symbol, space or a thousands comma", "Plain numbers with two decimals, e.g. -428.50"],
+              ["Accented characters are garbled", "UTF-8 BOM lost after re-saving", "Download the template again; do not re-save through Excel"],
+              ["Dates shift a day, or show as #####", "Excel reinterpreted the date, or the column is too narrow", "Format the date column as text before pasting"],
+            ],
+          },
+        },
+        {
+          title: "Where this template comes from",
+          lead: "It is the same file SortReceipts exports from a month of photographs.",
+          paragraphs: [
+            "The app reads vendor, date, amount and tax from a photo, files each record under one of the eight categories, and exports this CSV next to a read-only link your accountant can open without an account. The free plan covers 5 receipts a month; export is on the paid plans.",
+            "If you already keep a spreadsheet, use the template above as it is — nothing on this page requires the app.",
+          ],
+          links: [
+            {
+              label: "Try it with one receipt",
+              href: "/auth/register",
+              note: "free, no card",
+            },
+          ],
+        },
+      ],
+      zh: [
+        {
+          title: "下载模板",
+          lead: "删掉三行示例，贴上你一个月的账，导入。不需要注册。",
+          paragraphs: [
+            "两个文件都是 UTF-8 带 BOM、CRLF 换行，这是 QuickBooks 和 Excel 都认的格式。用 Excel 打开再另存会改掉编码；如果导入被拒，重新下载一次，不要另存。",
+            "三列版是 QuickBooks Online 银行流水导入用的。六列版多出 Vendor、Class、Account 三列，给桌面版 QuickBooks 和 Xero 用；这两套系统仍需在各自的导入界面里映射一次。",
+          ],
+          links: [
+            { label: "三列 CSV", href: "/tools/qbo-template.csv", note: "QBO 银行流水导入" },
+            { label: "六列 CSV", href: "/tools/qbo-template.csv?format=full", note: "桌面版 / Xero" },
+          ],
+        },
+        {
+          title: "三列各要写什么",
+          lead: "日期、描述、金额，每一列都有各自的失败方式。",
+          table: {
+            head: ["列", "填什么", "什么会让导入失败"],
+            rows: [
+              ["Date", "YYYY-MM-DD，填开票日期，不是付款那天", "日期为空或格式不合法，整份文件被拒"],
+              ["Description", "商户，然后成本分类，最后发票号", "把金额或日期写进描述；文字过长会被截断"],
+              ["Amount", "纯数字两位小数，支出为负", "货币符号、千分位逗号，或者把支出写成正数"],
+            ],
+          },
+          paragraphs: [
+            "行按日期顺序读。负号不是排版习惯：QuickBooks 靠它判断钱是出去还是进来，符号写反，一笔采购就变成一笔收入。",
+          ],
+        },
+        {
+          title: "八类餐饮成本对照表",
+          lead: "一行一类，措辞按会计实际归档的习惯写。",
+          table: {
+            head: ["分类", "放什么", "常见单据"],
+            rows: [
+              ["食材", "蔬菜、肉、乳品、干货、酒水", "批发商发票、肉档、乳品、酒水经销商"],
+              ["工资", "工资、外包、劳务派遣", "工资表、劳务发票"],
+              ["房租", "租金、租赁、仓储", "房东发票、租赁结算单"],
+              ["水电燃气", "电、水、燃气、网络、电话", "水电单、通信发票"],
+              ["平台佣金", "外卖抽成、信用卡手续费", "DoorDash、Uber Eats、Stripe 结算单"],
+              ["广告推广", "广告、传单、社媒推广", "广告平台发票、印刷店小票"],
+              ["办公用品", "包装、印刷、清洁耗材", "包装供应商、文具"],
+              ["其他", "以上七类都放不进去的，在备注里写明是什么", "一次性采购"],
+            ],
+          },
+          paragraphs: [
+            "模板并不强制用这八类。写在这里是因为：同一类采购每个月落在同一行，月报才有可比性；一家供应商一个分类，做出来的报表没法跟上月比。",
+          ],
+        },
+        {
+          title: "描述按会计的读法写",
+          lead: "商户在前，分类居中，发票号在最后。",
+          paragraphs: [
+            "会计扫银行流水时，先认商户，再看分类，最后核对发票号。这个顺序有意义，和电话号码分组是同一个道理：眼睛先落在第一段。",
+            "整段控制在 100 字以内。描述过长会被截断，而截断的商户名比短名字更糟——匹配不上，最后还得有人手工改这一行。",
+          ],
+        },
+        {
+          title: "五种导入失败与对应改法",
+          lead: "被拒的导入九成是这五种，没有一种是 QuickBooks 的 bug。",
+          table: {
+            head: ["看到的现象", "原因", "怎么改"],
+            rows: [
+              ["支出被记成收入", "金额写成了正数", "支出全部为负，收入为正"],
+              ["整份文件被拒", "某一行日期为空或不合法", "补上日期或删掉该行——被拒的是整份文件，不是那一行"],
+              ["金额变成文本", "带了货币符号、空格或千分位逗号", "纯数字两位小数，例如 -428.50"],
+              ["中文或带声调字符乱码", "另存后丢了 UTF-8 BOM", "重新下载模板，不要用 Excel 另存"],
+              ["日期差一天，或显示成 #####", "Excel 把日期当成了日期值，或列宽不够", "粘贴前先把日期列设成文本格式"],
+            ],
+          },
+        },
+        {
+          title: "这个模板从哪来",
+          lead: "它就是 SortReceipts 从一个月照片里导出的那个文件。",
+          paragraphs: [
+            "应用从照片里读商户、日期、金额和税额，把每条记录归进八类之一，导出这份 CSV，同时生成一个会计免注册就能打开的只读链接。免费版每月 5 张票；导出在付费套餐里。",
+            "如果你已经在用表格，上面的模板可以直接用——这一页的任何内容都不需要先装应用。",
+          ],
+          links: [
+            {
+              label: "拿一张票试一下",
+              href: "/auth/register",
+              note: "免费，不用绑卡",
+            },
+          ],
+        },
+      ],
+    },
+    faq: [
+      {
+        q: { en: "Why are expenses negative?", zh: "为什么支出要写负数？" },
+        a: {
+          en: "QuickBooks reads the sign to decide the direction of the transaction. A supplier invoice typed as a positive number becomes income, and the month's totals are wrong in both directions at once.",
+          zh: "QuickBooks 靠正负号判断这笔钱的方向。供应商发票写成正数就变成了一笔收入，那个月的合计会同时错两个地方。",
+        },
+      },
+      {
+        q: { en: "Will this file work in Xero?", zh: "这个文件能导进 Xero 吗？" },
+        a: {
+          en: "Use the six-column version. Xero's import maps Vendor, Class and Account to its own contacts and tracking categories, so expect one mapping step. The three-column file is for QuickBooks Online's bank import specifically.",
+          zh: "用六列版。Xero 导入时会要求把 Vendor、Class、Account 映射到它自己的联系人和追踪分类，所以仍有一次映射。三列版是专门给 QuickBooks Online 银行导入用的。",
+        },
+      },
+      {
+        q: { en: "How many rows can I import at once?", zh: "一次最多能导入多少行？" },
+        a: {
+          en: "Keep one file per month. A small restaurant's month is a few dozen to a few hundred rows, well inside any limit; a year in one file is where imports start timing out.",
+          zh: "一个月一个文件。小店的月度数据是几十到几百行，远在任何上限之内；把一整年塞进一个文件，才会开始超时。",
+        },
+      },
+      {
+        q: { en: "Does the free plan export this file?", zh: "免费版能导出这个文件吗？" },
+        a: {
+          en: "No. Free covers 5 receipts a month, 1 project and basic reports. Export is on Pro and Business. The exception is an accountant's workspace: it can export a client's month regardless of the client's plan.",
+          zh: "不能。免费版每月 5 张票、1 个项目、基础报表，导出在专业版和商业版。例外是会计工作台：不管客户在哪个套餐，会计都能导出客户的整月。",
+        },
+      },
+    ],
+  },
 ];
 
 export function topicBySlug(slug: string): DocTopic | undefined {

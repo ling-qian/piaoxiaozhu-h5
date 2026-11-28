@@ -1,20 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { login } from "@/lib/actions/auth-actions";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/lib/i18n";
 
+/** 只接受站内路径，避免 callbackUrl 被用来做开放重定向 */
+function safeCallback(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/";
+  return raw;
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const { showToast } = useToast();
   const { t } = useI18n();
+  const [callback, setCallback] = useState("/");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
+
+  // 读 window 而不是 useSearchParams：这个页面是静态渲染的，
+  // useSearchParams 需要额外包一层 Suspense，而这里只需要登录后跳哪儿。
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setCallback(safeCallback(params.get("callbackUrl")));
+  }, []);
 
   function validate(): boolean {
     const errs: { email?: string; password?: string } = {};
@@ -43,7 +57,7 @@ export default function LoginPage() {
         showToast(result.error || t("auth.loginFailed"), "error");
       } else {
         showToast(t("auth.loginSuccess"), "success");
-        router.push("/");
+        router.push(callback);
         router.refresh();
       }
     } catch {
@@ -128,7 +142,11 @@ export default function LoginPage() {
       <p className="text-center text-sm text-[#64748B] mt-6 animate-fade-in-up stagger-3">
         {t("auth.noAccountYet")}
         <button
-          onClick={() => router.push("/auth/register")}
+          onClick={() =>
+            router.push(
+              callback === "/" ? "/auth/register" : `/auth/register?callbackUrl=${encodeURIComponent(callback)}`
+            )
+          }
           className="text-brand font-medium ml-1 btn-press"
         >
           {t("auth.registerNow")}
