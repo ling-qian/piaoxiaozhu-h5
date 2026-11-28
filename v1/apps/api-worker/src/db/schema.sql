@@ -114,6 +114,11 @@ CREATE TABLE IF NOT EXISTS invoice_records (
   -- 账单明细的商品/项目名，价格历史按它分组。
   -- 线上库是后加的列，迁移脚本见 db/migrations/2026-11-14-item-name.sql
   item_name             TEXT,
+  -- 账单行的数量、单位与单价；老数据为 NULL，价格雷达退回整行金额口径。
+  -- 线上库是后加的列，迁移脚本见 db/migrations/2026-11-28-price-radar.sql
+  quantity              REAL,
+  unit                  TEXT,
+  unit_price            REAL,
   is_manual_corrected   INTEGER NOT NULL DEFAULT 0,
   created_at            TEXT NOT NULL,
   updated_at            TEXT NOT NULL,
@@ -142,6 +147,9 @@ CREATE INDEX IF NOT EXISTS ix_invoice_records_report
 -- 价格历史按「项目 + 供应商 + 日期」取数
 CREATE INDEX IF NOT EXISTS ix_invoice_records_project_merchant
   ON invoice_records(project_id, merchant_name, invoice_date);
+-- 价格雷达按「项目 + 商品 + 日期」找最近两次进价
+CREATE INDEX IF NOT EXISTS ix_invoice_records_project_item
+  ON invoice_records(project_id, direction, item_name, invoice_date);
 
 -- ---------------------------------------------------------------- 积分
 CREATE TABLE IF NOT EXISTS quota_logs (

@@ -29,6 +29,7 @@ import interestRoutes from "./routes/interest";
 import packRoutes from "./routes/pack";
 import salesRoutes from "./routes/sales";
 import priceHistoryRoutes from "./routes/price-history";
+import priceRadarRoutes from "./routes/price-radar";
 import emailRoutes from "./routes/email";
 import accountantRoutes from "./routes/accountant";
 import partnerRoutes from "./routes/partner";
@@ -119,6 +120,7 @@ app.route("/api", interestRoutes);
 app.route("/api", packRoutes);
 app.route("/api", salesRoutes);
 app.route("/api", priceHistoryRoutes);
+app.route("/api", priceRadarRoutes);
 app.route("/api", emailRoutes);
 // 会计工作台只注册 GET；/partner/claim 是会计绑定自己账号的唯一写入口
 app.route("/api", accountantRoutes);

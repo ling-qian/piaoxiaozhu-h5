@@ -71,9 +71,12 @@ describe("buildPriceHistory", () => {
     const item = items[0]!;
     expect(item.merchant_name).toBe("Sysco");
     expect(item.occurrences).toBe(3);
+    // 这些行没有数量，只能退回整行金额，口径要能看出来
+    expect(item.basis).toBe("line_amount");
+    expect(item.unit).toBeNull();
     expect(item.months).toEqual([
-      { month: "2026-09", total: 122, avg: 61, count: 2 },
-      { month: "2026-10", total: 64, avg: 64, count: 1 },
+      { month: "2026-09", total: 122, avg: 61, unit_price: null, count: 2 },
+      { month: "2026-10", total: 64, avg: 64, unit_price: null, count: 1 },
     ]);
     expect(item.change_amount).toBe(3);
     expect(item.change_pct).toBe(4.92);
@@ -111,7 +114,13 @@ describe("buildPriceHistory", () => {
       ],
       ["2026-08", "2026-09", "2026-10"]
     );
-    expect(items[0]!.months[0]).toEqual({ month: "2026-08", total: null, avg: null, count: 0 });
+    expect(items[0]!.months[0]).toEqual({
+      month: "2026-08",
+      total: null,
+      avg: null,
+      unit_price: null,
+      count: 0,
+    });
   });
 
   it("跳过金额为空或非正的行，日期不在窗口内的也跳过", () => {
@@ -140,5 +149,70 @@ describe("buildPriceHistory", () => {
     );
 
     expect(items.map((i) => i.item_name)).toEqual(["大米", "面粉", "纸巾"]);
+  });
+
+  it("数量与单位一致时按月合计算单价，环比也按单价", () => {
+    const { items } = buildPriceHistory(
+      [
+        row({ item_name: "鸡蛋", amount: 60, quantity: 30, unit: "枚" }),
+        row({ item_name: "鸡蛋", amount: 66, quantity: 30, unit: "枚", invoice_date: "2026-10-02" }),
+      ],
+      MONTHS
+    );
+
+    const item = items[0]!;
+    expect(item.basis).toBe("unit_price");
+    expect(item.unit).toBe("枚");
+    expect(item.months[0]!.unit_price).toBe(2);
+    expect(item.months[1]!.unit_price).toBe(2.2);
+    expect(item.change_amount).toBe(0.2);
+    expect(item.change_pct).toBe(10);
+  });
+
+  it("同月多行按金额与数量合计加权，不是单价的平均", () => {
+    const { items } = buildPriceHistory(
+      [
+        // 同一个月买了 30 枚 60 元、10 枚 30 元：加权单价 2.25，平均单价会是 2.5
+        row({ item_name: "鸡蛋", amount: 60, quantity: 30, unit: "枚" }),
+        row({ item_name: "鸡蛋", amount: 30, quantity: 10, unit: "枚" }),
+        row({ item_name: "鸡蛋", amount: 50, quantity: 20, unit: "枚", invoice_date: "2026-10-02" }),
+      ],
+      MONTHS
+    );
+
+    expect(items[0]!.months[0]!.unit_price).toBe(2.25);
+    expect(items[0]!.months[1]!.unit_price).toBe(2.5);
+  });
+
+  it("单位写法不同但归一后一致（cases / Case）仍按单价", () => {
+    const { items } = buildPriceHistory(
+      [
+        row({ item_name: "面粉", amount: 60, quantity: 3, unit: "cases" }),
+        row({ item_name: "面粉", amount: 66, quantity: 3, unit: "Case", invoice_date: "2026-10-02" }),
+      ],
+      MONTHS
+    );
+
+    expect(items[0]!.basis).toBe("unit_price");
+    expect(items[0]!.unit).toBe("case");
+    expect(items[0]!.months[0]!.unit_price).toBe(20);
+  });
+
+  it("单位混用时退回整行金额，不把换包装当成涨价", () => {
+    const { items } = buildPriceHistory(
+      [
+        row({ item_name: "鸡蛋", amount: 60, quantity: 30, unit: "枚" }),
+        row({ item_name: "鸡蛋", amount: 66, quantity: 3, unit: "箱", invoice_date: "2026-10-02" }),
+      ],
+      MONTHS
+    );
+
+    const item = items[0]!;
+    expect(item.basis).toBe("line_amount");
+    expect(item.unit).toBeNull();
+    // 没有选定单位时不给单价，前端只能按整行金额画
+    expect(item.months[0]!.unit_price).toBeNull();
+    expect(item.change_amount).toBe(6);
+    expect(item.change_pct).toBe(10);
   });
 });

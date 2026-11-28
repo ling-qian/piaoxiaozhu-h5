@@ -5,6 +5,8 @@
  * 而真正容易出错的是「哪些行该收、哪些行该丢、字段怎么继承」。
  */
 
+import { normalizeUnit, unitPriceFromAmount } from "./units";
+
 /** 单张账单最多接受的明细行数，与识别端保持一致 */
 export const MAX_BATCH_LINES = 60;
 
@@ -21,6 +23,9 @@ export interface BatchLineInput {
   description?: string | null;
   merchant_name?: string | null;
   amount?: unknown;
+  quantity?: unknown;
+  unit?: unknown;
+  unit_price?: unknown;
   tax_amount?: unknown;
   invoice_date?: string | null;
   category_code?: string | null;
@@ -36,6 +41,9 @@ export interface NormalizedLine {
   description: string | null;
   merchantName: string | null;
   amount: number;
+  quantity: number | null;
+  unit: string | null;
+  unitPrice: number | null;
   taxAmount: number | null;
   invoiceDate: string | null;
   taxNo: string | null;
@@ -66,6 +74,11 @@ function toText(v: unknown): string | null {
   return typeof v === "string" && v.trim() ? v.trim() : null;
 }
 
+function toPositiveNumber(v: unknown): number | null {
+  const n = toNumber(v);
+  return n !== null && n > 0 ? n : null;
+}
+
 /**
  * 把前端传来的行规整成可入库的形状。
  *
@@ -85,12 +98,18 @@ export function normalizeBatchLines(shared: BatchShared, rawLines: unknown): Nor
     }
 
     const conf = toNumber(raw?.confidence);
+    const quantity = toPositiveNumber(raw?.quantity);
+    const explicitUnitPrice = toPositiveNumber(raw?.unit_price);
     lines.push({
       lineNo: lines.length + 1,
       description: toText(raw?.description),
       // 商户名与日期优先用行上的值，缺了再继承整张账单的
       merchantName: toText(raw?.merchant_name) ?? toText(shared?.merchantName),
       amount,
+      quantity,
+      unit: normalizeUnit(raw?.unit),
+      // 有数量时以金额为准重算，避免前端手填的单价与金额对不上
+      unitPrice: quantity === null ? explicitUnitPrice : unitPriceFromAmount(amount, quantity),
       taxAmount: toNumber(raw?.tax_amount),
       invoiceDate: toText(raw?.invoice_date) ?? toText(shared?.invoiceDate),
       taxNo: toText(shared?.taxNo),

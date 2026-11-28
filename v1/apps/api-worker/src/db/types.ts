@@ -57,6 +57,11 @@ export interface InvoiceRecordRow {
   reason: string | null;
   /** 账单明细的商品/项目名；单张小票为 null */
   item_name: string | null;
+  /** 账单行的数量与单位；单张小票/老数据为 null */
+  quantity: number | null;
+  unit: string | null;
+  /** 单价 = 金额 ÷ 数量；老数据为 null */
+  unit_price: number | null;
   is_manual_corrected: number;
   created_at: string;
   updated_at: string;

@@ -40,7 +40,7 @@ router.get("/projects/:projectId/price-history", async (c) => {
   const since = `${months[0]}-01`;
 
   const rows = await c.env.DB.prepare(
-    `SELECT merchant_name, item_name, amount, invoice_date
+    `SELECT merchant_name, item_name, amount, quantity, unit, unit_price, invoice_date
        FROM invoice_records
       WHERE project_id = ? AND user_id = ? AND direction = 'out'
         AND item_name IS NOT NULL AND item_name <> ''
@@ -59,9 +59,18 @@ router.get("/projects/:projectId/price-history", async (c) => {
 
   const history = buildPriceHistory(filtered, months);
 
+  // 整批商品是统一单价口径，还是混着来；前端据此决定口径说明
+  const unitItems = history.items.filter((i) => i.basis === "unit_price").length;
+  const basis =
+    history.items.length === 0 || unitItems === 0
+      ? "line_amount"
+      : unitItems === history.items.length
+        ? "unit_price"
+        : "mixed";
+
   return c.json({
     currency: project.currency ?? "USD",
-    basis: "line_amount",
+    basis,
     ...history,
   });
 });

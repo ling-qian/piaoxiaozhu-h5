@@ -59,4 +59,18 @@ describe("normalizeBatchLines", () => {
     expect(r.lines[0]!.confidence).toBe(1);
     expect(r.lines[1]!.confidence).toBe(0);
   });
+
+  it("数量、单位、单价：有数量时按金额重算单价", () => {
+    const r = normalizeBatchLines({}, [
+      { amount: 60, quantity: "30", unit: "Cases", unit_price: 1 },
+      { amount: 12, unit_price: 3 },
+      { amount: 5, quantity: 0, unit: "lb" },
+    ]);
+
+    // 手填单价与金额对不上时以金额为准，单位统一成单数
+    expect(r.lines[0]).toMatchObject({ quantity: 30, unit: "case", unitPrice: 2 });
+    expect(r.lines[1]).toMatchObject({ quantity: null, unit: null, unitPrice: 3 });
+    // 数量为 0 视为没填，不能当成 0 件
+    expect(r.lines[2]).toMatchObject({ quantity: null, unit: "lb", unitPrice: null });
+  });
 });

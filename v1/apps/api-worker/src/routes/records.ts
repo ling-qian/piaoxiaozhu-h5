@@ -50,6 +50,10 @@ function toPayload(r: InvoiceRecordRow) {
     reason: r.reason,
     // 账单明细的商品名，价格历史按它分组；单张小票为 null
     item_name: r.item_name,
+    // 账单行的数量/单位/单价；老数据与单张小票为 null
+    quantity: r.quantity === null ? null : Number(r.quantity),
+    unit: r.unit,
+    unit_price: r.unit_price === null ? null : Number(r.unit_price),
     is_manual_corrected: Boolean(r.is_manual_corrected),
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -383,10 +387,11 @@ router.post("/records/batch", async (c) => {
            id, project_id, file_id, user_id, direction, merchant_name, tax_no,
            amount, tax_amount, invoice_date, invoice_code, invoice_no,
            category_code, category_l1, category_l2, confidence, raw_text, reason,
-           item_name, is_manual_corrected, created_at, updated_at,
+           item_name, quantity, unit, unit_price,
+           is_manual_corrected, created_at, updated_at,
            invoice_fingerprint, fingerprint_strength, duplicate_of,
            verify_status, verify_detail, verify_checked_at, line_no
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                    0, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
       ).bind(
         id,
@@ -410,6 +415,9 @@ router.post("/records/batch", async (c) => {
         // reason 留给「异常原因」，对账单里原本塞的商品名改存到 item_name
         null,
         line.description,
+        line.quantity,
+        line.unit,
+        line.unitPrice,
         ts,
         ts,
         fp?.[0] ?? null,
@@ -463,6 +471,9 @@ router.patch("/records/:id", async (c) => {
     ["raw_text", body?.raw_text],
     ["reason", body?.reason],
     ["item_name", body?.item_name],
+    ["quantity", body?.quantity],
+    ["unit", body?.unit],
+    ["unit_price", body?.unit_price],
   ];
 
   const sets: string[] = [];

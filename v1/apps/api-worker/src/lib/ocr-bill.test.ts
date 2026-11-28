@@ -85,4 +85,33 @@ describe("recognizeBillViaLLM", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.failure).toBe("bad_response");
   });
+
+  it("数量、单位、单价：有数量时按金额重算单价", async () => {
+    mockContent(
+      JSON.stringify({
+        lines: [
+          { description: "Eggs", amount: 60, quantity: 30, unit: "Cases", unit_price: 1 },
+          { description: "Milk", amount: 12, unit_price: "3" },
+          { description: "Bread", amount: 5, quantity: 0, unit: "lb" },
+        ],
+      })
+    );
+
+    const r = await recognizeBillViaLLM("https://cos.example.com/a.jpg", ENV);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+
+    const [eggs, milk, bread] = r.data.lines;
+    // 模型给的单价 1 与行金额对不上，以 60 ÷ 30 = 2 为准
+    expect(eggs!.quantity).toBe(30);
+    expect(eggs!.unit).toBe("case");
+    expect(eggs!.unitPrice).toBe(2);
+    // 没有数量时保留模型读到的单价
+    expect(milk!.quantity).toBeNull();
+    expect(milk!.unitPrice).toBe(3);
+    // 数量为 0 视为没读出来，不能当成 0 件
+    expect(bread!.quantity).toBeNull();
+    expect(bread!.unit).toBe("lb");
+    expect(bread!.unitPrice).toBeNull();
+  });
 });

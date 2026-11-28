@@ -11,6 +11,7 @@
 
 import type { Locale } from "./locale";
 import { CATEGORIES_EN, CATEGORIES_ZH } from "./ocr-vision";
+import { normalizeUnit, unitPriceFromAmount } from "./units";
 
 /** 一张对账单最多接受的明细行数。超过就截断，避免一条记录吃掉整月额度 */
 export const MAX_BILL_LINES = 60;
@@ -19,6 +20,9 @@ export interface BillLine {
   lineNo: number;
   description: string | null;
   amount: number;
+  quantity: number | null;
+  unit: string | null;
+  unitPrice: number | null;
   taxAmount: number | null;
   date: string | null;
   categoryCode: string | null;
@@ -62,6 +66,9 @@ Read the attached image and reply with ONLY a JSON object (no markdown, no expla
     {
       "description": string | null,
       "amount": number | null,
+      "quantity": number | null,
+      "unit": string | null,
+      "unit_price": number | null,
       "tax_amount": number | null,
       "date": "YYYY-MM-DD" | null,
       "category": {"code": string, "l1": string, "l2": string, "confidence": number} | null
@@ -74,6 +81,10 @@ Rules:
 - Extract ONE entry per physical line item with its own amount. Do not merge rows.
 - Skip summary rows such as subtotal, tax total, previous balance, or amount due.
 - amount is a plain number in the currency printed on the document. Never invent a value; use null if unreadable.
+- quantity is the number of units bought, exactly as printed (3 cases, 12 each, 2.5 kg). Use null if not visible.
+- unit is the short unit label printed on the invoice (case, box, lb, kg, oz, each, gallon, or the local-language unit). Use null if not visible.
+- unit_price is the price for ONE unit. If it is not printed but quantity and amount are readable, compute amount ÷ quantity. Never invent a value.
+- Do not convert units (do not turn cases into each, or lb into kg). Report what the invoice says.
 - If the image is a single receipt rather than a statement, set is_bill=false and explain in warning, and still fill "lines" with the one receipt.
 - category.code MUST be one of: ${cats.join(", ")}.
 - category.l1 / l2 must be written in ${isEn ? "English" : "Simplified Chinese"}.
@@ -91,6 +102,11 @@ function toNumber(v: unknown): number | null {
   return null;
 }
 
+function toPositiveNumber(v: unknown): number | null {
+  const n = toNumber(v);
+  return n !== null && n > 0 ? n : null;
+}
+
 function normalizeLine(raw: any, index: number): BillLine | null {
   const amount = toNumber(raw?.amount);
   if (amount === null) return null;
@@ -98,11 +114,17 @@ function normalizeLine(raw: any, index: number): BillLine | null {
   const tax = toNumber(raw?.tax_amount);
   const conf = raw?.category?.confidence;
   const category = raw?.category ?? null;
+  const quantity = toPositiveNumber(raw?.quantity);
+  const explicitUnitPrice = toPositiveNumber(raw?.unit_price);
 
   return {
     lineNo: index + 1,
     description: typeof raw?.description === "string" ? raw.description : null,
     amount,
+    quantity,
+    unit: normalizeUnit(raw?.unit),
+    // 有数量时以金额为准重算，避免模型给的单价与行金额对不上
+    unitPrice: quantity === null ? explicitUnitPrice : unitPriceFromAmount(amount, quantity),
     taxAmount: tax,
     date: typeof raw?.date === "string" ? raw.date : null,
     categoryCode: typeof category?.code === "string" ? category.code : null,

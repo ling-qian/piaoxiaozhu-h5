@@ -3,9 +3,9 @@
  *
  * ## 口径
  *
- * 目前不折算数量：一行里可能买了 3 箱，金额是整行金额。
- * 所以这里算出的 `avg`（当月该商品的平均每行金额）只是「单价代理」，
- * 页面必须同时显示口径说明，否则采购量变化会被误读成涨价。
+ * 优先用单价：账单行带数量与单位时，`unit_price = 当月金额合计 ÷ 数量合计`。
+ * 只有该商品的所有行都带同一个单位时才这么算；单位缺失或混用（箱 / 枚 / lb）
+ * 时退回整行金额的平均值 `avg`，并用 `basis` 明示，避免把换包装误读成涨价。
  *
  * ## 为什么不做模糊匹配
  *
@@ -14,10 +14,15 @@
  * 宁可同一商品拆成两条线，只展示出现 ≥2 次的，让人工去合并。
  */
 
+import { normalizeUnit, unitPriceFromAmount } from "./units";
+
 export interface PriceRow {
   merchant_name: string | null;
   item_name: string | null;
   amount: number | null;
+  quantity?: number | null;
+  unit?: string | null;
+  unit_price?: number | null;
   invoice_date: string | null;
 }
 
@@ -25,8 +30,10 @@ export interface PriceMonthPoint {
   month: string;
   /** 当月该商品所有明细行的金额合计；无数据时为 null */
   total: number | null;
-  /** 当月平均每行金额（单价代理）；无数据时为 null */
+  /** 当月平均每行金额；没有数量时作为价格代理 */
   avg: number | null;
+  /** 当月加权平均单价（金额合计 ÷ 数量合计）；没有数量时为 null */
+  unit_price: number | null;
   count: number;
 }
 
@@ -35,6 +42,10 @@ export interface PriceItem {
   item_name: string;
   merchant_name: string;
   occurrences: number;
+  /** unit_price：有数量且单位一致；line_amount：退回整行金额 */
+  basis: "unit_price" | "line_amount";
+  /** 只有在 basis=unit_price 时才有值 */
+  unit: string | null;
   months: PriceMonthPoint[];
   latest: PriceMonthPoint | null;
   previous: PriceMonthPoint | null;
@@ -100,11 +111,19 @@ export function monthKeys(count: number, now: Date = new Date()): string[] {
   return keys;
 }
 
+interface MonthBucket {
+  total: number;
+  count: number;
+  /** 按单位分开累计，避免箱和枚混进同一个加权平均 */
+  byUnit: Map<string, { amount: number; quantity: number }>;
+}
+
 interface Group {
   itemName: string;
   merchantName: string;
-  byMonth: Map<string, { total: number; count: number }>;
+  byMonth: Map<string, MonthBucket>;
   occurrences: number;
+  units: Set<string>;
 }
 
 /**
@@ -134,10 +153,22 @@ export function buildPriceHistory(rows: PriceRow[], months: string[]): PriceHist
       merchantName: String(row.merchant_name).normalize("NFKC").replace(/\s+/g, " ").trim(),
       byMonth: new Map(),
       occurrences: 0,
+      units: new Set<string>(),
     };
-    const bucket = group.byMonth.get(date) ?? { total: 0, count: 0 };
+    const bucket = group.byMonth.get(date) ?? { total: 0, count: 0, byUnit: new Map() };
     bucket.total += amount;
     bucket.count += 1;
+
+    const quantity = Number(row.quantity);
+    const unit = normalizeUnit(row.unit);
+    if (Number.isFinite(quantity) && quantity > 0 && unit) {
+      group.units.add(unit);
+      const unitBucket = bucket.byUnit.get(unit) ?? { amount: 0, quantity: 0 };
+      unitBucket.amount += amount;
+      unitBucket.quantity += quantity;
+      bucket.byUnit.set(unit, unitBucket);
+    }
+
     group.byMonth.set(date, bucket);
     group.occurrences += 1;
     groups.set(key, group);
@@ -147,27 +178,41 @@ export function buildPriceHistory(rows: PriceRow[], months: string[]): PriceHist
   for (const [key, group] of groups) {
     if (group.occurrences < 2) continue;
 
+    // 只有一个单位才敢算单价；混用单位时退回整行金额，避免把换包装误报成涨价
+    const basis = group.units.size === 1 ? ("unit_price" as const) : ("line_amount" as const);
+    const unit = basis === "unit_price" ? [...group.units][0]! : null;
+
     const points: PriceMonthPoint[] = months.map((month) => {
       const bucket = group.byMonth.get(month);
-      if (!bucket) return { month, total: null, avg: null, count: 0 };
+      if (!bucket) return { month, total: null, avg: null, unit_price: null, count: 0 };
+
+      const unitBucket = unit ? bucket.byUnit.get(unit) : undefined;
+      const unitPrice = unitBucket
+        ? unitPriceFromAmount(unitBucket.amount, unitBucket.quantity)
+        : null;
+
       return {
         month,
         total: round2(bucket.total),
         avg: round2(bucket.total / bucket.count),
+        unit_price: unitPrice === null ? null : round2(unitPrice),
         count: bucket.count,
       };
     });
 
-    const filled = points.filter((p) => p.avg !== null);
+    const priceOf = (p: PriceMonthPoint) => (basis === "unit_price" ? p.unit_price : p.avg);
+    const filled = points.filter((p) => priceOf(p) !== null);
     const latest = filled.length > 0 ? filled[filled.length - 1]! : null;
     const previous = filled.length > 1 ? filled[filled.length - 2]! : null;
 
     let changeAmount: number | null = null;
     let changePct: number | null = null;
-    if (latest?.avg != null && previous?.avg != null) {
-      changeAmount = round2(latest.avg - previous.avg);
-      if (previous.avg !== 0) {
-        changePct = round2(((latest.avg - previous.avg) / previous.avg) * 100);
+    const latestPrice = latest ? priceOf(latest) : null;
+    const previousPrice = previous ? priceOf(previous) : null;
+    if (latestPrice != null && previousPrice != null) {
+      changeAmount = round2(latestPrice - previousPrice);
+      if (previousPrice !== 0) {
+        changePct = round2(((latestPrice - previousPrice) / previousPrice) * 100);
       }
     }
 
@@ -176,6 +221,8 @@ export function buildPriceHistory(rows: PriceRow[], months: string[]): PriceHist
       item_name: group.itemName,
       merchant_name: group.merchantName,
       occurrences: group.occurrences,
+      basis,
+      unit,
       months: points,
       latest,
       previous,
