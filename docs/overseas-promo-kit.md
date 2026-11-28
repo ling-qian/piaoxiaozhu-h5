@@ -1,6 +1,6 @@
 # 海外推广物料（W9）
 
-这份文件是给海外渠道直接拿去用的英文文案。产品事实以线上版本为准：免费版每月 5 张、Pro $3.99/月 200 张、Business $13.99/月不限量，交付包对收件人免注册。
+这份文件是给海外渠道直接拿去用的英文文案。产品事实以线上版本为准：免费版每月 5 张（能拍票、能看月度汇总，但导不出 CSV、也生成不了分享链接）、Pro $3.99/月 200 张、Business $13.99/月不限量，交付包对收件人免注册。
 
 三条前提：
 
@@ -28,31 +28,39 @@
 >
 > I'm Clark. I built a small tool for restaurant owners who hand a bag of supplier receipts to an accountant every month.
 >
-> You photograph an invoice, and it reads vendor, date, amount and tax, then files it under one of eight restaurant cost categories. At month end it builds a pack your accountant opens without an account.
+> You photograph an invoice, and it reads vendor, date, amount and tax, then files it under one of eight restaurant cost categories. At month end it builds a pack your accountant opens without an account: a CSV and a read-only link.
 >
-> Five receipts a month are free, no card. Reply with one receipt and I'll send back what it produced.
+> Five receipts a month are free, no card; the pack — CSV and link — is on the $3.99 plan. Reply with one receipt and I'll send back what it produced.
 >
 > Clark, Qianling Tech · support@qianling-tech.top
+> Qianling Technology Co., Ltd. · Room 1203, Approximately 150 meters southwest of the intersection of Dengliang Road and Houhai Avenue, Nanshan District, Shenzhen 518000, China
 > Not relevant? Reply "stop" and I won't write again.
 
-正文 89 词，加上署名与退订共 105 词。退订那行不能省，美国 CAN-SPAM 要求每封商业邮件都有退出方式。
+正文 94 词（不含问候 92），加上署名、地址与退订共 131 词。页脚三行都不能省：CAN-SPAM 要求每封商业邮件同时给出真实邮寄地址和退出方式。
 
-### 变体 B：给记账公司与簿记服务商
+**别省掉套餐那句**。免费版能拍票、能看月度汇总，但导不出 CSV、也生成不了分享链接（按钮是灰的，后端 `canExport` 直接拦）。第一封就把这条说清，比客户注册完发现导出要付费要好。
+
+### 变体 B：给记账公司与簿记服务商（会计版）
 
 主题：`Month-end packs from your restaurant clients`
 
 > Hi {{first_name}},
 >
-> Your restaurant clients probably hand over receipts as a shoebox, a spreadsheet, or a phone gallery.
+> You probably collect your restaurant clients' receipts through WeChat, a shoebox, or a different email thread per client — then retype them into QuickBooks at month end.
 >
-> SortReceipts reads each receipt photo, extracts vendor, date, amount and tax, and files it under one of eight restaurant cost categories. At month end the client sends you a read-only link: summary, category totals, an anomaly list for missing invoices and possible duplicates, and CSV.
+> SortReceipts gives you one read-only page for every client who signed up with your code: totals by the eight restaurant cost categories, an exception list, and a CSV that imports straight into QBO.
 >
-> You don't need an account to open it. The client pays $3.99 a month for 200 receipts.
+> Your clients pay $3.99 a month each — the CSV and the share link sit on the paid plan. Your own export isn't gated: you can pull any client's month from your view. And you don't chase anyone for a photo.
 >
-> Want a sample pack? Reply and I'll build one from a receipt you send.
+> Want to try it on one client? Reply and I'll send a sample month-end pack plus a code you can hand over.
 >
 > Clark, Qianling Tech · support@qianling-tech.top
+> Qianling Technology Co., Ltd. · Room 1203, Approximately 150 meters southwest of the intersection of Dengliang Road and Houhai Avenue, Nanshan District, Shenzhen 518000, China
 > Reply "stop" to end this.
+
+正文 123 词，加署名、地址与退订共 156 词——正文砍掉 18 词，页脚因为合规固定多出 24 词。这是唯一一封**换成会计视角**的邮件：钩子是「你不用再催客户拍票」，不是「你整理票要多久」。
+
+「你的导出不受套餐限制」这句是实话，也是这封信最值钱的地方：客户停在免费版，会计照样拿得到 CSV。别为了追求更短把这句话删掉。
 
 ### 变体 C：第一次没回的跟进
 
@@ -64,13 +72,14 @@
 >
 > The short version: photograph a supplier invoice, it lands in the right cost category, month end produces one page for your accountant.
 >
-> Two details decide it for most owners. The free plan is five receipts a month with no card, and whoever receives the pack doesn't need an account.
+> Two details decide it for most owners. The free plan is five receipts a month with no card, and the pack itself is $3.99 a month — whoever receives it needs no account.
 >
 > If this isn't a problem you have, say so and I'll stop writing. If it is, reply with one word and I'll send a sample built from a receipt of yours.
 >
 > Clark, Qianling Tech · support@qianling-tech.top
+> Qianling Technology Co., Ltd. · Room 1203, Approximately 150 meters southwest of the intersection of Dengliang Road and Houhai Avenue, Nanshan District, Shenzhen 518000, China
 
-跟进只发一次。第二次追问会把域名送进垃圾箱，之后所有邮件都跟着沉。
+正文 93 词，加页脚共 121 词。跟进只发一次。第二次追问会把域名送进垃圾箱，之后所有邮件都跟着沉。
 
 ### 链接
 
@@ -82,17 +91,17 @@
 
 正文里不要放链接，第三封再放。第一封带链接的冷邮件，送达率明显更差。
 
-## 2. 十条 15 秒短视频
+## 2. 十一条 15 秒短视频
 
 平台是 TikTok、Instagram Reels、YouTube Shorts，画面统一竖屏 9:16，字幕用英文，全程无口播也能看懂。每条 15 秒，节奏是 3 秒钩子、9 秒主体、3 秒收尾。
 
-编号后面是 `utm_campaign`：`w9-v1` 到 `w9-v10`。同一条视频投三个平台时，`utm_source` 分别写 `tiktok`、`reels`、`shorts`。
+编号后面是 `utm_campaign`：`w9-v1` 到 `w9-v11`。同一条视频投三个平台时，`utm_source` 分别写 `tiktok`、`reels`、`shorts`。
 
 **v1 一袋收据**
 
 - 0–3 秒：纸袋里的收据倒在台面上，字幕 `Every month, this bag.`
 - 3–12 秒：手机对着其中一张拍照，字段自动填好，字幕 `Vendor, date, amount, tax.`
-- 12–15 秒：月底页面，字幕 `One page for your accountant.` 结尾小字 `Free: 5 receipts a month`
+- 12–15 秒：月底页面，字幕 `One page for your accountant.` 结尾小字 `5 free receipts/mo · Pack $3.99/mo`
 
 **v2 十三秒**
 
@@ -149,6 +158,14 @@
 - 0–3 秒：字幕 `Month end, sped up.`
 - 3–12 秒：上传五张、分类、生成交付包，画面加速
 - 12–15 秒：字幕 `Four minutes, not four hours.`
+
+**v11 会计的多客户页**
+
+- 0–3 秒：`/accountant` 客户列表，字幕 `Five clients. One screen.`
+- 3–12 秒：点开一家，本月数字滑出；点「下载 QuickBooks CSV」，文件落到桌面
+- 12–15 秒：字幕 `Month-end packs, exported.` 结尾小字 `Free for accountants`
+
+这条是会计渠道专用：v1 打老板，v11 打会计。两个人群不能共用一条片子。
 
 ### 拍摄与发布
 
@@ -227,7 +244,7 @@ Reddit 的规则是正文不发外链。正文只写过程和数字，链接放�
 
 发信之前先确认 `support@qianling-tech.top` 能收信。
 
-2026-11-12 复查：MX 已经指向 `route1/2/3.mx.cloudflare.net`，SPF 也有了，域名接入不再是问题。RCPT 探测显示任意地址都返回 `250`，说明主域很可能开着 catch-all；但转发目标与规则尚未核对，因此**还不能下定论说收信已通**。
+2026-11-17 已实测接通：`support@qianling-tech.top` 转发到 `1024194325@qq.com` 正常，原文头部有 `X-SortReceipts-Tag: billing` 等三行 Worker 标记，说明 catch-all 指向 `piaoxiaozhu-api`、分拣代码在跑。MX、SPF、转发目标与验证状态都已核对过。
 
 操作步骤、验证方法和回滚方式都在 [email-support-runbook.md](./email-support-runbook.md)：先在 `v1/apps/api-worker` 部署分拣代码并设置 `SUPPORT_INBOX`，再确认 catch-all 是否指向 `piaoxiaozhu-api`（不指向就给四个地址建显式规则）。
 

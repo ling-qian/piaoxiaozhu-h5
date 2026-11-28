@@ -1,0 +1,111 @@
+id,arm,company,city,country,site,email,segment,source_url,partner_code,variant,sent_at,replied_at,registered_at,receipts_14d,reached_6,paid_at,opt_out,notes
+A001,restaurant,Q Restaurant & Bar,Portland OR,US,https://q-portland.com/,info@q-portland.com,upscale american,https://q-portland.com/,,A,,,,,,,,已核实
+A002,restaurant,Radio Room,Portland OR,US,http://radioroompdx.com,info@radioroompdx.com,bar and brunch,http://radioroompdx.com,,A,,,,,,,,已核实
+A003,restaurant,Wilfs Restaurant & Jazz Bar,Portland OR,US,https://wilfsrestaurant.com/,info@wilfsrestaurant.com,jazz bar and dining,https://wilfsrestaurant.com/contact/,,A,,,,,,,,已核实
+A004,restaurant,CUBO,Portland OR,US,https://www.cuboportland.com/,cubo.customer.info@gmail.com,latin caribbean,https://www.cuboportland.com/,,A,,,,,,,,已核实
+A005,restaurant,Baker & Spice,Portland OR,US,https://bakerandspicepdx.com/,hello@bakerandspicepdx.com,bakery,https://bakerandspicepdx.com/home,,A,,,,,,,,已核实
+A006,restaurant,Bom Dia Cafe,Portland ME,US,https://www.bomdiame.com/,hello@bomdiame.com,cafe,https://www.bomdiame.com/contact-us,,A,,,,,,,,已核实（缅因州，非俄勒冈）
+A007,restaurant,Hood Famous Bakeshop,Seattle WA,US,https://hoodfamousbakeshop.com/,hello@hoodfamousbakeshop.com,bakery,https://hoodfamousbakeshop.com/,,A,,,,,,,,已核实
+A008,restaurant,Paper Cake Shop,Seattle WA,US,https://www.papercakeshop.com/,hello@papercakeshop.com,cake shop,https://www.papercakeshop.com/,,A,,,,,,,,已核实
+A009,restaurant,Puffy Pandy,Seattle WA,US,https://puffypandy.com/,hello@puffypandy.com,dessert shop,https://puffypandy.com/pages/contact,,A,,,,,,,,已核实
+A010,restaurant,Moonrise Bakery,Seattle WA,US,https://www.moonrise-bakery.com/,hello@moonrise-bakery.com,bakery,https://www.moonrise-bakery.com/,,A,,,,,,,,待确认是否属餐饮集团
+A011,restaurant,Gueros Taco Bar,Austin TX,US,https://guerostacobar.com,info@gueros.com,tex-mex,https://guerostacobar.com,,A,,,,,,,,已核实
+A012,restaurant,Llama Queen,Austin TX,US,https://www.llamaqueenatx.com/,info@llamaqueenatx.com,peruvian,https://www.llamaqueenatx.com/,,A,,,,,,,,已核实
+A013,restaurant,Peaches Coffee,Austin TX,US,https://www.peachescoffee.com/,hello@peachescoffee.com,coffee,https://www.peachescoffee.com/home,,A,,,,,,,,已核实
+A014,restaurant,Sap Sua,Denver CO,US,https://www.sapsua.com/,info@sapsua.com,modern vietnamese,https://www.sapsua.com/menus/,,A,,,,,,,,已核实
+A015,restaurant,Rioja,Denver CO,US,https://www.riojadenver.com/,info@riojadenver.com,mediterranean,https://www.riojadenver.com/contact-map/,,A,,,,,,,,已核实
+A016,restaurant,Kizaki,Denver CO,US,https://kizakiden.com/,info@kizakiden.com,sushi,https://kizakiden.com/,,A,,,,,,,,已核实
+A017,restaurant,Uncle Ramen,Denver CO,US,https://www.uncleramen.com/,info@uncleramen.com,ramen,https://www.uncleramen.com/,,A,,,,,,,,两店，本地独立
+A018,restaurant,Luciles Creole Cafe,Denver CO,US,,lucilescafe@gmail.com,creole,,,A,,,,,,,,邮箱来自 Denver 官方指南 PDF，未在官网核实
+A019,restaurant,Edible Beats,Denver CO,US,,hello@ediblebeats.com,restaurant group,,,A,,,,,,,,餐饮集团，旗下 5 个品牌；邮箱来自官方指南 PDF
+A020,restaurant,Brown Butter House,Denver CO,US,https://brownbutterhouse.com/,hello@brownbutterhouse.com,bakery,https://brownbutterhouse.com/,,A,,,,,,,,家庭厨房配送，不是堂食店
+A021,restaurant,,,,,,,,,A,,,,,,,,
+A022,restaurant,,,,,,,,,A,,,,,,,,
+A023,restaurant,,,,,,,,,A,,,,,,,,
+A024,restaurant,,,,,,,,,A,,,,,,,,
+A025,restaurant,,,,,,,,,A,,,,,,,,
+A026,restaurant,,,,,,,,,A,,,,,,,,
+A027,restaurant,,,,,,,,,A,,,,,,,,
+A028,restaurant,,,,,,,,,A,,,,,,,,
+A029,restaurant,,,,,,,,,A,,,,,,,,
+A030,restaurant,,,,,,,,,A,,,,,,,,
+A031,restaurant,,,,,,,,,A,,,,,,,,
+A032,restaurant,,,,,,,,,A,,,,,,,,
+A033,restaurant,,,,,,,,,A,,,,,,,,
+A034,restaurant,,,,,,,,,A,,,,,,,,
+A035,restaurant,,,,,,,,,A,,,,,,,,
+A036,restaurant,,,,,,,,,A,,,,,,,,
+A037,restaurant,,,,,,,,,A,,,,,,,,
+A038,restaurant,,,,,,,,,A,,,,,,,,
+A039,restaurant,,,,,,,,,A,,,,,,,,
+A040,restaurant,,,,,,,,,A,,,,,,,,
+A041,restaurant,,,,,,,,,A,,,,,,,,
+A042,restaurant,,,,,,,,,A,,,,,,,,
+A043,restaurant,,,,,,,,,A,,,,,,,,
+A044,restaurant,,,,,,,,,A,,,,,,,,
+A045,restaurant,,,,,,,,,A,,,,,,,,
+A046,restaurant,,,,,,,,,A,,,,,,,,
+A047,restaurant,,,,,,,,,A,,,,,,,,
+A048,restaurant,,,,,,,,,A,,,,,,,,
+A049,restaurant,,,,,,,,,A,,,,,,,,
+A050,restaurant,,,,,,,,,A,,,,,,,,
+A051,restaurant,,,,,,,,,A,,,,,,,,
+A052,restaurant,,,,,,,,,A,,,,,,,,
+A053,restaurant,,,,,,,,,A,,,,,,,,
+A054,restaurant,,,,,,,,,A,,,,,,,,
+A055,restaurant,,,,,,,,,A,,,,,,,,
+A056,restaurant,,,,,,,,,A,,,,,,,,
+A057,restaurant,,,,,,,,,A,,,,,,,,
+A058,restaurant,,,,,,,,,A,,,,,,,,
+A059,restaurant,,,,,,,,,A,,,,,,,,
+A060,restaurant,,,,,,,,,A,,,,,,,,
+A061,restaurant,,,,,,,,,A,,,,,,,,
+A062,restaurant,,,,,,,,,A,,,,,,,,
+A063,restaurant,,,,,,,,,A,,,,,,,,
+A064,restaurant,,,,,,,,,A,,,,,,,,
+A065,restaurant,,,,,,,,,A,,,,,,,,
+A066,restaurant,,,,,,,,,A,,,,,,,,
+A067,restaurant,,,,,,,,,A,,,,,,,,
+A068,restaurant,,,,,,,,,A,,,,,,,,
+A069,restaurant,,,,,,,,,A,,,,,,,,
+A070,restaurant,,,,,,,,,A,,,,,,,,
+A071,restaurant,,,,,,,,,A,,,,,,,,
+A072,restaurant,,,,,,,,,A,,,,,,,,
+A073,restaurant,,,,,,,,,A,,,,,,,,
+A074,restaurant,,,,,,,,,A,,,,,,,,
+A075,restaurant,,,,,,,,,A,,,,,,,,
+A076,restaurant,,,,,,,,,A,,,,,,,,
+A077,restaurant,,,,,,,,,A,,,,,,,,
+A078,restaurant,,,,,,,,,A,,,,,,,,
+A079,restaurant,,,,,,,,,A,,,,,,,,
+A080,restaurant,,,,,,,,,A,,,,,,,,
+A081,restaurant,,,,,,,,,A,,,,,,,,
+A082,restaurant,,,,,,,,,A,,,,,,,,
+A083,restaurant,,,,,,,,,A,,,,,,,,
+A084,restaurant,,,,,,,,,A,,,,,,,,
+A085,restaurant,,,,,,,,,A,,,,,,,,
+A086,restaurant,,,,,,,,,A,,,,,,,,
+A087,restaurant,,,,,,,,,A,,,,,,,,
+A088,restaurant,,,,,,,,,A,,,,,,,,
+A089,restaurant,,,,,,,,,A,,,,,,,,
+A090,restaurant,,,,,,,,,A,,,,,,,,
+A091,restaurant,,,,,,,,,A,,,,,,,,
+A092,restaurant,,,,,,,,,A,,,,,,,,
+A093,restaurant,,,,,,,,,A,,,,,,,,
+A094,restaurant,,,,,,,,,A,,,,,,,,
+A095,restaurant,,,,,,,,,A,,,,,,,,
+A096,restaurant,,,,,,,,,A,,,,,,,,
+A097,restaurant,,,,,,,,,A,,,,,,,,
+A098,restaurant,,,,,,,,,A,,,,,,,,
+A099,restaurant,,,,,,,,,A,,,,,,,,
+A100,restaurant,,,,,,,,,A,,,,,,,,
+B001,bookkeeper,,,,,,,,,B,,,,,,,,
+B002,bookkeeper,,,,,,,,,B,,,,,,,,
+B003,bookkeeper,,,,,,,,,B,,,,,,,,
+B004,bookkeeper,,,,,,,,,B,,,,,,,,
+B005,bookkeeper,,,,,,,,,B,,,,,,,,
+B006,bookkeeper,,,,,,,,,B,,,,,,,,
+B007,bookkeeper,,,,,,,,,B,,,,,,,,
+B008,bookkeeper,,,,,,,,,B,,,,,,,,
+B009,bookkeeper,,,,,,,,,B,,,,,,,,
+B010,bookkeeper,,,,,,,,,B,,,,,,,,

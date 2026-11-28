@@ -23,11 +23,13 @@
 | Email Routing | 已启用，status `ready` |
 | 自定义规则 | 无 |
 | Catch-all | 启用，指向 `worker:piaoxiaozhu-api` |
-| Destination addresses | `1024194325@qq.com`，已创建，**待验证** |
+| Destination addresses | `1024194325@qq.com`，**已验证**（2026-11-17） |
 | Worker secret | `SUPPORT_INBOX=1024194325@qq.com` 已设置 |
 | Worker 版本 | `dcc04ff2`（含分拣代码） |
 
-因为 catch-all 已经指向本 Worker，不需要再建任何显式规则；`support@` 会直接进 `mail-router.ts`。现在唯一缺的是去 `1024194325@qq.com` 点那封 Cloudflare 验证邮件——**没点之前 `forward()` 会失败，来信仍然退信**。
+因为 catch-all 已经指向本 Worker，不需要再建任何显式规则；`support@` 会直接进 `mail-router.ts`。
+
+2026-11-17 20:04 实测通过：从 `296192895@qq.com` 发信到 `support@qianling-tech.top`，转发到 `1024194325@qq.com` 的原文头部出现三行本 Worker 写入的标记——`X-SortReceipts-Tag: billing`、`X-SortReceipts-Priority: urgent`、`X-SortReceipts-Reason: billing-dispute`。说明 catch-all 确实指向 `piaoxiaozhu-api`、分拣代码在跑、`forward()` 也已成功。
 - 分拣逻辑按收件人本地部分分类，转发到你在 Email Routing 里**验证过**的目标邮箱。目标邮箱未验证时 `forward()` 会失败，Worker 会退信而不是静默丢信。
 - 不做自动回复。`message.reply()` 要求来信通过 DMARC、回信域名与收信域名一致，任何一条不满足就抛异常；对这个体量，误判比省事更贵。
 - 主域和收票子域 `in.qianling-tech.top` 是两套独立的 Email Routing 配置，改主域不影响收票。
