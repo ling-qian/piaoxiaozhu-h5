@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import type { Env } from "../env";
 import type { UserRow } from "../db/types";
 import { verifyUnsubscribe, runFindingsDigest } from "../lib/digest";
+import { runPriceDigest } from "../lib/price-digest";
 import { ingestReceiptImage, resolveProjectId } from "../lib/inbound";
 import { currentMonth } from "../lib/pack";
 import { nowIso } from "../lib/time";
@@ -58,6 +59,37 @@ router.post("/email/digest/test", async (c) => {
     return c.json({ code: "send_failed", detail: "这封邮件没发出去，检查 Resend 配置或稍后再试" }, 502);
   }
   return c.json({ sent_to: u.email, month: currentMonth(), at: nowIso() });
+});
+
+/**
+ * 给自己发一封涨价周报测试邮件。
+ *
+ * 周报只在周一自动发，用户和我们都得等一周才能看到效果；这个接口跳过
+ * 当周去重立刻发一封。没有可比涨价时返回 400，前端据此提示先去导两期账单。
+ */
+router.post("/email/price-digest/test", async (c) => {
+  const u = c.get("user");
+  if (!u.email) {
+    return c.json({ detail: "这个账号没有绑定邮箱，发不了" }, 400);
+  }
+  if (u.email_opt_out) {
+    return c.json({ detail: "你已退订提醒邮件，先重新订阅才能测试" }, 400);
+  }
+
+  const result = await runPriceDigest(c.env, { userId: u.id, force: true });
+  if (result.sent === 0) {
+    if (result.failed > 0) {
+      return c.json({ code: "send_failed", detail: "这封邮件没发出去，检查 Resend 配置或稍后再试" }, 502);
+    }
+    return c.json(
+      {
+        code: "no_price_changes",
+        detail: "最近 7 天没有可对比的涨价，导入两期同一供应商的账单后再试",
+      },
+      400
+    );
+  }
+  return c.json({ sent_to: u.email, at: nowIso() });
 });
 
 /**
@@ -119,7 +151,7 @@ router.get("/email/unsubscribe", async (c) => {
   return c.html(
     `<!DOCTYPE html><html><body style="font-family:system-ui;padding:40px;color:#0F172A">
       <p style="font-size:18px;font-weight:600">You're unsubscribed.</p>
-      <p style="color:#64748B;font-size:14px">You won't get the monthly findings email again.
+      <p style="color:#64748B;font-size:14px">You won't get reminder emails from us again.
       Your data and your account are unchanged.</p>
       <p style="margin-top:24px"><a href="https://sortreceipts.qianling-tech.top" style="color:#2563EB;font-size:14px">Back to SortReceipts</a></p>
     </body></html>`

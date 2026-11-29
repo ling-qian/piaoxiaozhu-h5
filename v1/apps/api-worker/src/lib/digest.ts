@@ -22,7 +22,7 @@ export interface DigestProject {
   exceptions: PackException[];
 }
 
-interface DigestContent {
+export interface DigestContent {
   subject: string;
   html: string;
   text: string;
@@ -182,7 +182,7 @@ export async function verifyUnsubscribe(secret: string, userId: string, sig: str
   return diff === 0;
 }
 
-async function sendViaResend(env: Env, to: string, content: DigestContent): Promise<boolean> {
+export async function sendViaResend(env: Env, to: string, content: DigestContent): Promise<boolean> {
   const key = env.RESEND_API_KEY;
   const from = env.EMAIL_FROM;
   if (!key || !from) {

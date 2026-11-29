@@ -19,7 +19,7 @@ export interface UserRow {
   plan_remind_sent_at: string | null;
   /** 邮件收票地址的随机段，首次请求地址时生成 */
   inbox_token?: string | null;
-  /** 1 = 已退订「本月发现」邮件 */
+  /** 1 = 已退订提醒邮件（本月发现、涨价周报） */
   email_opt_out?: number;
   /** owner（老板）/ accountant（合作会计）。认领邀请码后由服务端写入 */
   role: string;

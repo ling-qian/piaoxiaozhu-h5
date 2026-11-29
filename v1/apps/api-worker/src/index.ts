@@ -34,6 +34,7 @@ import emailRoutes from "./routes/email";
 import accountantRoutes from "./routes/accountant";
 import partnerRoutes from "./routes/partner";
 import { maybeRunScheduledDigest } from "./lib/digest";
+import { maybeRunScheduledPriceDigest } from "./lib/price-digest";
 import { handleInboundEmail } from "./lib/mail-router";
 
 type Vars = { user: UserRow };
@@ -151,6 +152,13 @@ async function scheduled(_event: ScheduledController, env: Env, ctx: ExecutionCo
   ctx.waitUntil(
     maybeRunScheduledDigest(env).catch((err) => {
       console.error("[cron] 本月发现邮件异常", err);
+    })
+  );
+
+  // 涨价周报：每周一 13:00 UTC 一封，没有涨价就直接跳过
+  ctx.waitUntil(
+    maybeRunScheduledPriceDigest(env).catch((err) => {
+      console.error("[cron] 涨价周报异常", err);
     })
   );
 }
