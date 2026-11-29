@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { logout } from "@/lib/actions/auth-actions";
-import { getInboxAddress, sendDigestTest, setEmailReminder, testInboundReceipt, updateUserName } from "@/lib/actions/user-actions";
+import { getInboxAddress, sendDigestTest, sendPriceDigestTest, setEmailReminder, testInboundReceipt, updateUserName } from "@/lib/actions/user-actions";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/lib/i18n";
 import { SHOW_CHECKIN } from "@/lib/region";
@@ -76,6 +76,7 @@ export default function MineClient({ user: initialUser }: { user: UserInfo }) {
   const [showAbout, setShowAbout] = useState(false);
   const [inbox, setInbox] = useState<{ address: string; configured: boolean } | null>(null);
   const [sendingDigest, setSendingDigest] = useState(false);
+  const [sendingPriceDigest, setSendingPriceDigest] = useState(false);
   const [savingReminder, setSavingReminder] = useState(false);
   const [testingReceipt, setTestingReceipt] = useState(false);
 
@@ -104,6 +105,23 @@ export default function MineClient({ user: initialUser }: { user: UserInfo }) {
       showToast(r.ok ? t("mine.inboxDigestSent") : t("mine.inboxDigestFail"), r.ok ? "success" : "error");
     } finally {
       setSendingDigest(false);
+    }
+  }
+
+  async function handlePriceDigestTest() {
+    if (sendingPriceDigest) return;
+    setSendingPriceDigest(true);
+    try {
+      const r = await sendPriceDigestTest();
+      if (r.ok) {
+        showToast(t("mine.priceDigestSent"), "success");
+      } else if (r.error === "no_price_changes") {
+        showToast(t("mine.priceDigestEmpty"), "info");
+      } else {
+        showToast(t("mine.priceDigestFail"), "error");
+      }
+    } finally {
+      setSendingPriceDigest(false);
     }
   }
 
@@ -262,6 +280,13 @@ export default function MineClient({ user: initialUser }: { user: UserInfo }) {
               className="text-xs px-3 py-1.5 rounded-lg border border-[#E2E8F0] text-[#475569] btn-press disabled:opacity-50"
             >
               {t("mine.inboxDigest")}
+            </button>
+            <button
+              onClick={handlePriceDigestTest}
+              disabled={sendingPriceDigest || user.emailOptOut || !user.email}
+              className="text-xs px-3 py-1.5 rounded-lg border border-[#E2E8F0] text-[#475569] btn-press disabled:opacity-50"
+            >
+              {t("mine.priceDigest")}
             </button>
             <label className="text-xs px-3 py-1.5 rounded-lg border border-[#E2E8F0] text-[#475569] btn-press cursor-pointer">
               {testingReceipt ? t("mine.inboxTesting") : t("mine.inboxUpload")}

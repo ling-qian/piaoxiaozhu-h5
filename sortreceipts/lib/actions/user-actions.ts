@@ -11,7 +11,7 @@
 
 import { cookies } from "next/headers";
 
-import { apiFetch, setTokenCookie } from "@/lib/api";
+import { ApiError, apiFetch, setTokenCookie } from "@/lib/api";
 import { auth } from "@/lib/auth";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -222,6 +222,27 @@ export async function sendDigestTest(): Promise<ActionOutcome> {
   } catch {
     // 后端返回的是中文排查文案，页面语言可能是英文，所以只回一个码，
     // 由客户端按当前语言取文案。
+    return { ok: false, error: "digest_failed" };
+  }
+}
+
+/**
+ * 给自己发一封涨价周报测试邮件。
+ *
+ * 周报只在周一自动发；400 表示最近没有可比涨价，单独给一个码，
+ * 页面据此提示「先导两期账单」而不是笼统的发送失败。
+ */
+export async function sendPriceDigestTest(): Promise<ActionOutcome> {
+  const session = await auth();
+  if (!session?.user) return { ok: false, error: "unauthorized" };
+
+  try {
+    await apiFetch<{ sent_to: string }>("/api/email/price-digest/test", { method: "POST", body: {} });
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 400) {
+      return { ok: false, error: "no_price_changes" };
+    }
     return { ok: false, error: "digest_failed" };
   }
 }
