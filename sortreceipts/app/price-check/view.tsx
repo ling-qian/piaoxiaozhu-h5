@@ -335,8 +335,9 @@ export default function PriceCheckView({ locale }: { locale: ToolLocale }) {
         method: "POST",
         body,
         headers: {
-          // 页面语言显式传给代理，否则浏览器自带的 Accept-Language 可能与页面不一致
-          "X-Locale": locale,
+          // 页面语言显式传给代理，否则浏览器自带的 Accept-Language 可能与页面不一致。
+          // 不用 X-Locale：middleware 会用它给根布局传 `<html lang>`，在 API 路径上会被覆盖成站点默认语言。
+          "X-Page-Locale": locale,
           ...(turnstileToken ? { "X-Turnstile-Token": turnstileToken } : {}),
         },
         signal: controller.signal,

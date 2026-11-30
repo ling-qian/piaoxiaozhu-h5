@@ -32,7 +32,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ detail: "上传的数据不合法" }, { status: 400 });
   }
 
-  const locale = req.headers.get("x-locale") === "zh" ? "zh" : "en";
+  // 用 X-Page-Locale 而不是 X-Locale：middleware 会把后者改写为站点根语言，
+  // API 路径上读不到页面自己选的语言。
+  const locale = req.headers.get("x-page-locale") === "zh" ? "zh" : "en";
   const turnstile = (req.headers.get("x-turnstile-token") ?? "").trim();
   // 把真实访客 IP 带给 Worker：否则 Worker 看到的都是 Next 这一层的出口 IP，
   // 所有用户会共用「同一 IP 每天 3 次」的额度。CF-Connecting-IP 在 Cloudflare
