@@ -56,7 +56,10 @@ afterEach(() => {
 
 describe("recognize — 视觉优先", () => {
   it("视觉成功就直接返回，不再调用外部 OCR 服务", async () => {
-    vi.mocked(cosUploadForVision).mockResolvedValue({ url: "https://cos.example.com/a.jpg?sig=1" });
+    vi.mocked(cosUploadForVision).mockResolvedValue({
+      url: "https://cos.example.com/a.jpg?sig=1",
+      key: "ocr-tmp/2026-11-30/a.jpg",
+    });
     vi.mocked(recognizeViaLLM).mockResolvedValue(GOOD);
 
     const r = await recognize(image(), { ...ENV, OCR_SERVICE_URL: "https://ocr.example.com" }, 60_000, "zh");

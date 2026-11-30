@@ -184,7 +184,7 @@ export async function cosDeleteObject(opts: CosPresignOptions): Promise<void> {
  * 足够模型拉取，也不会把用户的票据长期暴露在公网。
  */
 export type CosUploadResult =
-  | { url: string }
+  | { url: string; key: string }
   | { reason: "not_configured" | "upload_failed" };
 
 export async function cosUploadForVision(
@@ -217,5 +217,7 @@ export async function cosUploadForVision(
     return { reason: "upload_failed" };
   }
 
-  return { url: await cosPresignGet({ ...common, expires: 3600 }) };
+  // key 一并返回：调用方（比如公开比价）识别完要把它删掉，
+  // 不能只靠一小时签名过期，让用户的账单长期留在临时目录里。
+  return { url: await cosPresignGet({ ...common, expires: 3600 }), key };
 }

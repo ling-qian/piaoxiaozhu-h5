@@ -30,6 +30,7 @@ import packRoutes from "./routes/pack";
 import salesRoutes from "./routes/sales";
 import priceHistoryRoutes from "./routes/price-history";
 import priceRadarRoutes from "./routes/price-radar";
+import publicPriceCheckRoutes from "./routes/public-price-check";
 import emailRoutes from "./routes/email";
 import accountantRoutes from "./routes/accountant";
 import partnerRoutes from "./routes/partner";
@@ -44,7 +45,10 @@ const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 app.onError(errorHandler);
 
 // 小程序请求不走 CORS，但 H5 端要跨域
-app.use("/api/*", cors({ origin: "*", allowHeaders: ["Authorization", "Content-Type"] }));
+app.use(
+  "/api/*",
+  cors({ origin: "*", allowHeaders: ["Authorization", "Content-Type", "X-Turnstile-Token"] })
+);
 
 /** 健康检查（含 D1 连通性），部署后第一道验证就是这个 */
 app.get("/health", async (c) => {
@@ -82,6 +86,8 @@ app.use("/api/*", async (c, next) => {
     c.req.path === "/api/payments/paypal/webhook" ||
     // 只读分享：凭快照令牌访问，会计不需要注册账号
     c.req.path.startsWith("/api/share/") ||
+    // 免费比价：无需登录，靠 Turnstile + IP 日限流把成本关住
+    c.req.path.startsWith("/api/public/") ||
     // 退订链接来自邮件，凭签名访问，用户可能没有登录态
     c.req.path === "/api/email/unsubscribe"
   ) {
@@ -122,6 +128,7 @@ app.route("/api", packRoutes);
 app.route("/api", salesRoutes);
 app.route("/api", priceHistoryRoutes);
 app.route("/api", priceRadarRoutes);
+app.route("/api", publicPriceCheckRoutes);
 app.route("/api", emailRoutes);
 // 会计工作台只注册 GET；/partner/claim 是会计绑定自己账号的唯一写入口
 app.route("/api", accountantRoutes);

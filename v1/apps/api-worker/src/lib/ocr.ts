@@ -217,8 +217,8 @@ export async function imageUrlForVision(
     COS_SECRET_ID?: string;
     COS_SECRET_KEY?: string;
   }
-): Promise<{ url: string; cosFailed: boolean }> {
+): Promise<{ url: string; cosFailed: boolean; key?: string }> {
   const upload = await cosUploadForVision(image, env);
-  if ("url" in upload) return { url: upload.url, cosFailed: false };
+  if ("url" in upload) return { url: upload.url, cosFailed: false, key: upload.key };
   return { url: toDataUrl(image), cosFailed: upload.reason === "upload_failed" };
 }
