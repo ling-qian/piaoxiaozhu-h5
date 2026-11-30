@@ -311,6 +311,11 @@ function exceptionText(
         .replace("{no}", exception.label ?? "")
         .replace("{n}", String(exception.count))
         .replace("{amount}", amount);
+    case "duplicate_payment":
+      return t("pack.duplicatePaymentDetail")
+        .replace("{merchant}", exception.label ?? "")
+        .replace("{n}", String(exception.count))
+        .replace("{amount}", amount);
     case "missing_invoice":
       return t("pack.missingInvoiceDetail")
         .replace("{n}", String(exception.count))
@@ -330,6 +335,10 @@ function exceptionTitle(exception: PackException, t: (key: string) => string): s
   switch (exception.code) {
     case "duplicate_invoice_no":
       return t("pack.dupTitle").replace("{n}", String(exception.count));
+    case "duplicate_payment":
+      return t("pack.duplicatePaymentTitle")
+        .replace("{merchant}", exception.label ?? "")
+        .replace("{n}", String(exception.count));
     case "missing_invoice":
       return t("pack.missingInvoiceTitle").replace("{n}", String(exception.count));
     case "amount_outlier":

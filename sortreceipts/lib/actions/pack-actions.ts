@@ -36,6 +36,7 @@ export interface PackEvidence {
 
 export type ExceptionCode =
   | "duplicate_invoice_no"
+  | "duplicate_payment"
   | "missing_invoice"
   | "amount_outlier"
   | "missing_date";

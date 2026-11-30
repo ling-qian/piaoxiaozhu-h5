@@ -517,6 +517,9 @@ function FindingsCard({
                 {f.code === "duplicate_invoice_no" && f.label && (
                   <p className="text-xs text-[#94A3B8] mt-0.5 pl-3 truncate">{f.label}</p>
                 )}
+                {f.code === "duplicate_payment" && f.label && (
+                  <p className="text-xs text-[#94A3B8] mt-0.5 pl-3 truncate">{f.label}</p>
+                )}
               </div>
               <div className="text-right shrink-0">
                 <p className="text-sm font-medium text-[#0F172A]">{formatMoney(f.amount, currency)}</p>
@@ -545,6 +548,7 @@ function severityDot(severity: Finding["severity"]): string {
 
 function findingLabel(f: Finding, t: (key: string) => string): string {
   if (f.code === "duplicate_invoice_no") return t("findings.duplicate");
+  if (f.code === "duplicate_payment") return t("findings.duplicatePayment");
   if (f.code === "missing_invoice") return t("findings.missingInvoice");
   if (f.code === "amount_outlier") return t("findings.outlier");
   return t("findings.missingDate");

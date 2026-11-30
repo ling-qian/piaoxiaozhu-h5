@@ -191,6 +191,7 @@ export async function getProjectStats(projectId: string) {
 
 export type FindingCode =
   | "duplicate_invoice_no"
+  | "duplicate_payment"
   | "missing_invoice"
   | "amount_outlier"
   | "missing_date";
@@ -202,7 +203,7 @@ export interface Finding {
   count: number;
   /** 涉及金额合计 */
   amount: number;
-  /** 重复的发票号，或离群记录所属分类 */
+  /** 重复发票号、重复付款的供应商，或离群记录所属分类 */
   label: string | null;
   /** 离群金额是同类中位数的倍数，其余为 0 */
   ratio: number;
