@@ -111,6 +111,13 @@ export interface Env {
   LLM_BASE_URL: string;
   LLM_API_KEY?: string;
   LLM_MODEL_NAME: string;
+  /**
+   * 对账单一致性校验不过时升级用的更强模型。
+   *
+   * 先用 LLM_MODEL_NAME 跑一轮；数量×单价≠金额、重复行等异常出现时，
+   * 再用这个模型重跑一次，取问题更少的结果。未配置则不升级。
+   */
+  LLM_STRONG_MODEL_NAME?: string;
 
   /** OCR 容器地址。Worker 不跑 OCR，转发给它。 */
   OCR_SERVICE_URL?: string;

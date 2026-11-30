@@ -60,6 +60,9 @@
     "LLM_BASE_URL": "https://apihub.agnes-ai.cn/v1",
     // 模型名必须是服务商当前在售的。旧值 agnes-2.0-flash 已下线，
     // 写错了不会启动报错，而是调用时 503、分类环节静默跳过。
-    "LLM_MODEL_NAME": "agnes-3.0-flash"
+    "LLM_MODEL_NAME": "agnes-3.0-flash",
+    // 对账单行项目校验不过时升级用的推理模型。Pro 更准但输出 token 多，
+    // 只在 Flash 结果出现数量/单价不一致时才调用。
+    "LLM_STRONG_MODEL_NAME": "agnes-3.0-pro"
   }
 }

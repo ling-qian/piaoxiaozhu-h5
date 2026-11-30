@@ -48,7 +48,7 @@ export type BillCallResult =
   | { ok: true; data: BillDraft }
   | { ok: false; failure: "no_service" | "timeout" | "network" | "bad_response"; message: string };
 
-function buildBillPrompt(locale: Locale): string {
+export function buildBillPrompt(locale: Locale): string {
   const isEn = locale === "en";
   const cats = isEn ? CATEGORIES_EN : CATEGORIES_ZH;
   return `You are a strict OCR engine for supplier statements (monthly bills from vendors).
@@ -79,11 +79,17 @@ Read the attached image and reply with ONLY a JSON object (no markdown, no expla
 
 Rules:
 - Extract ONE entry per physical line item with its own amount. Do not merge rows.
-- Skip summary rows such as subtotal, tax total, previous balance, or amount due.
+- Keep description, quantity, weight, unit_price and amount from the SAME printed row. Never shift a description to another row when a cell is blank or unreadable.
+- Skip summary rows such as subtotal, tax, fuel surcharge, delivery fee, processing fee, previous balance, or amount due.
 - amount is a plain number in the currency printed on the document. Never invent a value; use null if unreadable.
-- quantity is the number of units bought, exactly as printed (3 cases, 12 each, 2.5 kg). Use null if not visible.
-- unit is the short unit label printed on the invoice (case, box, lb, kg, oz, each, gallon, or the local-language unit). Use null if not visible.
-- unit_price is the price for ONE unit. If it is not printed but quantity and amount are readable, compute amount ÷ quantity. Never invent a value.
+- Pricing basis: statements often print both QTY and a WEIGHT (or SHIP WT) column plus a PER column.
+  * If PER is /LB or /KG, use the printed weight as quantity, set unit to "lb" or "kg", and use the printed per-lb/kg price as unit_price.
+  * If PER is /CS, /BOX, /BAG, /EA or another billing unit, use QTY as quantity, set unit to that billing unit, and use the printed price per that unit.
+  * quantity and unit_price must always describe the same unit; never pair a case count with a per-lb price.
+- QTY and PRICE are different things: quantity is how many units were bought, unit_price is money per unit. Never swap them. If one column reads 2 and the other reads 78.40, use the column headers to decide; under QTY and PRICE headers, quantity is 2 and unit_price is 78.40.
+- Before finishing, check each row: for the same unit, quantity × unit_price should equal amount (small rounding is fine). Re-read the row when it does not.
+- unit must be copied from the PER or unit column exactly as printed (CS, BOX, BAG, EA, 箱, 桶, 袋, 件...). Do not infer it from the product name or pack description, and do not swap similar characters such as 箱 and 桶.
+- unit_price is the price for ONE unit of the same unit you put in "quantity". If it is not printed but quantity and amount are readable, compute amount ÷ quantity. Never invent a value.
 - Do not convert units (do not turn cases into each, or lb into kg). Report what the invoice says.
 - If the image is a single receipt rather than a statement, set is_bill=false and explain in warning, and still fill "lines" with the one receipt.
 - category.code MUST be one of: ${cats.join(", ")}.
@@ -134,23 +140,113 @@ function normalizeLine(raw: any, index: number): BillLine | null {
   };
 }
 
-export async function recognizeBillViaLLM(
-  imageUrl: string,
-  env: { LLM_BASE_URL: string; LLM_MODEL_NAME: string; LLM_API_KEY?: string },
-  locale: Locale = "zh"
-): Promise<BillCallResult> {
-  const isEn = locale === "en";
+export interface BillQualityIssue {
+  code:
+    | "dropped_amount"
+    | "amount_mismatch"
+    | "duplicate_row"
+    | "suspicious_quantity"
+    | "suspicious_price"
+    | "lines_exceed_total";
+  lineNo?: number;
+  detail: string;
+}
 
-  if (!env.LLM_API_KEY) {
-    return {
-      ok: false,
-      failure: "no_service",
-      message: isEn
-        ? "LLM_API_KEY is not configured; vision recognition is unavailable"
-        : "未配置 LLM_API_KEY，无法使用视觉识别",
-    };
+/** 按件/箱/袋计价的单位：这些单位下数量不该是小数，单价也不该低于 1 */
+const PACKAGE_UNITS = new Set([
+  "case", "box", "bag", "carton", "pack", "sac", "bg", "bx", "cs",
+  "箱", "桶", "袋", "件", "包",
+]);
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * 对模型原始输出做一致性校验。
+ *
+ * 刻意放在归一化之前：归一化会用「金额 ÷ 数量」重算单价，
+ * 一旦重算，模型把数量与单价写反、或金额读错就再也看不出来。
+ */
+export function assessBillLines(rawLines: any[], totalAmount: number | null): BillQualityIssue[] {
+  const issues: BillQualityIssue[] = [];
+  let previousKey: string | null = null;
+  let sum = 0;
+
+  rawLines.slice(0, MAX_BILL_LINES).forEach((raw, index) => {
+    const lineNo = index + 1;
+    const amount = toNumber(raw?.amount);
+    if (amount === null) {
+      issues.push({ code: "dropped_amount", lineNo, detail: "amount unreadable" });
+      return;
+    }
+    sum += amount;
+
+    const quantity = toPositiveNumber(raw?.quantity);
+    const unitPrice = toPositiveNumber(raw?.unit_price);
+    const unit = normalizeUnit(raw?.unit);
+
+    if (quantity !== null && unitPrice !== null) {
+      const expected = round2(quantity * unitPrice);
+      const tolerance = Math.max(0.02, Math.abs(amount) * 0.001);
+      if (Math.abs(expected - amount) > tolerance) {
+        issues.push({
+          code: "amount_mismatch",
+          lineNo,
+          detail: `${quantity} × ${unitPrice} = ${expected} ≠ ${amount}`,
+        });
+      }
+    }
+
+    if (unit && PACKAGE_UNITS.has(unit) && quantity !== null) {
+      if (!Number.isInteger(quantity) || quantity > 200) {
+        issues.push({ code: "suspicious_quantity", lineNo, detail: `${quantity} ${unit}` });
+      }
+      if (unitPrice !== null && unitPrice < 1) {
+        issues.push({ code: "suspicious_price", lineNo, detail: `${unitPrice} per ${unit}` });
+      }
+    }
+
+    const description =
+      typeof raw?.description === "string" ? raw.description.trim().toLowerCase() : "";
+    if (description) {
+      // 只抓相邻的完全重复行：模型偶尔会把最后一行重复输出一遍。
+      // 相隔很远的同款同价可能是真实的两笔，不在这里误报。
+      const key = `${description}\u0000${amount}`;
+      if (key === previousKey) {
+        issues.push({ code: "duplicate_row", lineNo, detail: description });
+      }
+      previousKey = key;
+    } else {
+      previousKey = null;
+    }
+  });
+
+  // 明细合计不该超过票面总额；超过说明有重复行或金额读大
+  if (totalAmount !== null && totalAmount > 0 && sum > totalAmount * 1.02) {
+    issues.push({
+      code: "lines_exceed_total",
+      detail: `sum ${round2(sum)} > total ${totalAmount}`,
+    });
   }
 
+  return issues;
+}
+
+type BillAttempt =
+  | { ok: true; data: BillDraft; issues: BillQualityIssue[] }
+  | {
+      ok: false;
+      failure: "no_service" | "timeout" | "network" | "bad_response";
+      message: string;
+    };
+
+/** 单次识别：调一个模型、解析 JSON、做一致性校验 */
+async function callBillModel(
+  imageUrl: string,
+  env: { LLM_BASE_URL: string; LLM_API_KEY?: string },
+  locale: Locale,
+  opts: { model: string; maxTokens: number }
+): Promise<BillAttempt> {
+  const isEn = locale === "en";
   const url = `${env.LLM_BASE_URL.replace(/\/+$/, "")}/chat/completions`;
   // 与 ocr-vision 相同的退避节奏：1s 覆盖瞬时抖动，4s 覆盖一分钟窗口
   const BACKOFFS = [0, 1000, 4000];
@@ -168,11 +264,9 @@ export async function recognizeBillViaLLM(
           Authorization: `Bearer ${env.LLM_API_KEY}`,
         },
         body: JSON.stringify({
-          model: env.LLM_MODEL_NAME,
+          model: opts.model,
           temperature: 0,
-          // 单张小票 1200 够用，对账单 60 行不够。这里放宽到 4000，
-          // 代价只是未用到的输出不产生计费。
-          max_tokens: 4000,
+          max_tokens: opts.maxTokens,
           messages: [
             {
               role: "user",
@@ -199,7 +293,11 @@ export async function recognizeBillViaLLM(
     if (resp.ok) {
       const body = (await resp.json()) as { choices?: { message?: { content?: string } }[] };
       const content = body.choices?.[0]?.message?.content ?? "";
-      const jsonText = content.replace(/```(?:json)?\s*/g, "").trim();
+      const fenced = content.replace(/```(?:json)?\s*/g, "").trim();
+      // 推理模型可能在 JSON 前后带解释文字，取最外层对象
+      const start = fenced.indexOf("{");
+      const end = fenced.lastIndexOf("}");
+      const jsonText = start >= 0 && end > start ? fenced.slice(start, end + 1) : fenced;
 
       let parsed: any;
       try {
@@ -215,11 +313,12 @@ export async function recognizeBillViaLLM(
         };
       }
 
-      const rawLines: any[] = Array.isArray(parsed?.lines) ? parsed.lines : [];
+      const rawLines: any[] = Array.isArray(parsed?.lines)
+        ? parsed.lines.slice(0, MAX_BILL_LINES)
+        : [];
       // 先按原始顺序解析，丢掉读不出金额的行，再重新连续编号：
       // 中间留空号会让「第 2 行缺失」看起来像丢了一笔钱。
       const lines: BillLine[] = rawLines
-        .slice(0, MAX_BILL_LINES)
         .map((raw: any) => normalizeLine(raw, 0))
         .filter((l: BillLine | null): l is BillLine => l !== null)
         .map((l: BillLine, i: number) => ({ ...l, lineNo: i + 1 }));
@@ -233,26 +332,25 @@ export async function recognizeBillViaLLM(
             ? Math.round(lines.reduce((s: number, l: BillLine) => s + l.amount, 0) * 100) / 100
             : null;
 
-      return {
-        ok: true,
-        data: {
-          supplierName: typeof parsed?.supplier_name === "string" ? parsed.supplier_name : null,
-          periodStart: typeof parsed?.period_start === "string" ? parsed.period_start : null,
-          periodEnd: typeof parsed?.period_end === "string" ? parsed.period_end : null,
-          currency: typeof parsed?.currency === "string" ? parsed.currency : null,
-          totalAmount: total,
-          taxAmount:
-            parsed?.tax_amount === null || parsed?.tax_amount === undefined
-              ? null
-              : Number.isFinite(Number(parsed.tax_amount))
-                ? Number(parsed.tax_amount)
-                : null,
-          lines,
-          rawText: typeof parsed?.raw_text === "string" ? parsed.raw_text : null,
-          isBill: parsed?.is_bill ?? true,
-          warning: typeof parsed?.warning === "string" ? parsed.warning : null,
-        },
+      const data: BillDraft = {
+        supplierName: typeof parsed?.supplier_name === "string" ? parsed.supplier_name : null,
+        periodStart: typeof parsed?.period_start === "string" ? parsed.period_start : null,
+        periodEnd: typeof parsed?.period_end === "string" ? parsed.period_end : null,
+        currency: typeof parsed?.currency === "string" ? parsed.currency : null,
+        totalAmount: total,
+        taxAmount:
+          parsed?.tax_amount === null || parsed?.tax_amount === undefined
+            ? null
+            : Number.isFinite(Number(parsed.tax_amount))
+              ? Number(parsed.tax_amount)
+              : null,
+        lines,
+        rawText: typeof parsed?.raw_text === "string" ? parsed.raw_text : null,
+        isBill: parsed?.is_bill ?? true,
+        warning: typeof parsed?.warning === "string" ? parsed.warning : null,
       };
+
+      return { ok: true, data, issues: assessBillLines(rawLines, total) };
     }
 
     const text = (await resp.text()).slice(0, 200);
@@ -275,4 +373,80 @@ export async function recognizeBillViaLLM(
   }
 
   return { ok: false, failure: lastError?.failure ?? "bad_response", message: lastError?.message ?? "识别失败" };
+}
+
+function withQualityWarning(
+  draft: BillDraft,
+  issues: BillQualityIssue[],
+  locale: Locale
+): BillDraft {
+  if (issues.length === 0) return draft;
+  const message =
+    locale === "en"
+      ? "Some lines may be inaccurate. Please check them before importing."
+      : "部分行可能识别不准确，请在复核页核对后再入账";
+  return { ...draft, warning: draft.warning ? `${draft.warning} ${message}` : message };
+}
+
+/** Flash 单张对账单 4000 token 够用；Pro 是推理模型，需要更大的预算 */
+const FLASH_MAX_TOKENS = 4000;
+const STRONG_MAX_TOKENS = 16_000;
+
+export async function recognizeBillViaLLM(
+  imageUrl: string,
+  env: {
+    LLM_BASE_URL: string;
+    LLM_MODEL_NAME: string;
+    LLM_STRONG_MODEL_NAME?: string;
+    LLM_API_KEY?: string;
+  },
+  locale: Locale = "zh"
+): Promise<BillCallResult> {
+  const isEn = locale === "en";
+
+  if (!env.LLM_API_KEY) {
+    return {
+      ok: false,
+      failure: "no_service",
+      message: isEn
+        ? "LLM_API_KEY is not configured; vision recognition is unavailable"
+        : "未配置 LLM_API_KEY，无法使用视觉识别",
+    };
+  }
+
+  const primary = await callBillModel(imageUrl, env, locale, {
+    model: env.LLM_MODEL_NAME,
+    maxTokens: FLASH_MAX_TOKENS,
+  });
+  if (!primary.ok) return primary;
+
+  const strongModel = (env.LLM_STRONG_MODEL_NAME ?? "").trim();
+  const canEscalate =
+    primary.issues.length > 0 && Boolean(strongModel) && strongModel !== env.LLM_MODEL_NAME;
+
+  if (!canEscalate) {
+    return { ok: true, data: withQualityWarning(primary.data, primary.issues, locale) };
+  }
+
+  const summary = primary.issues
+    .map((issue) => `${issue.code}${issue.lineNo ? `#${issue.lineNo}` : ""}`)
+    .join(", ");
+  console.log(`[ocr-bill] 一致性校验未过（${summary}），升级到 ${strongModel}`);
+
+  const startedAt = Date.now();
+  const strong = await callBillModel(imageUrl, env, locale, {
+    model: strongModel,
+    maxTokens: STRONG_MAX_TOKENS,
+  });
+  console.log(`[ocr-bill] 升级识别完成，用时 ${Date.now() - startedAt}ms`);
+
+  if (!strong.ok) {
+    console.error("[ocr-bill] 升级识别失败，保留首轮结果:", strong.failure, strong.message);
+    return { ok: true, data: withQualityWarning(primary.data, primary.issues, locale) };
+  }
+
+  if (strong.issues.length < primary.issues.length) {
+    return { ok: true, data: withQualityWarning(strong.data, strong.issues, locale) };
+  }
+  return { ok: true, data: withQualityWarning(primary.data, primary.issues, locale) };
 }
