@@ -26,6 +26,9 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${base}/zh/faq`, lastModified, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/about`, lastModified, changeFrequency: "yearly", priority: 0.7 },
     { url: `${base}/zh/about`, lastModified, changeFrequency: "yearly", priority: 0.5 },
+    // 免费比价工具：公开页，靠搜索和社区分享获客
+    { url: `${base}/price-check`, lastModified, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${base}/zh/price-check`, lastModified, changeFrequency: "monthly", priority: 0.6 },
     // 法务与联系页：搜索引擎不靠它们带来流量，但缺了它们，推广平台会先扣分
     { url: `${base}/privacy`, lastModified, changeFrequency: "yearly", priority: 0.4 },
     { url: `${base}/terms`, lastModified, changeFrequency: "yearly", priority: 0.4 },

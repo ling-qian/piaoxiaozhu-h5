@@ -10,6 +10,7 @@ import {
   ScanLine,
   Sparkles,
   Tags,
+  TrendingUp,
 } from "lucide-react";
 
 import { formatPrice } from "@/lib/currency";
@@ -234,6 +235,13 @@ export default function LandingView({ locale }: { locale: LandingLocale }) {
 
   const faqs = faqFor(locale);
 
+  // 非中文语言先用英文工具页：比价工具只做了中英文两版，
+  // 与其链接到一个不存在的翻译页，不如让用户直接使用英文版。
+  const priceCheckHref = locale === "zh" ? "/zh/price-check" : "/price-check";
+  const priceCheckLabel = locale === "zh" ? "免费比价" : "Price check";
+  const priceCheckHero =
+    locale === "zh" ? "已有两张账单？免费看看涨了多少" : "Have two bills? See what went up — free";
+
   return (
     <div className="relative left-1/2 w-screen -translate-x-1/2 overflow-x-clip bg-white text-[#0F172A]">
       {/* ── 顶部导航 ─────────────────────────────────────── */}
@@ -246,6 +254,7 @@ export default function LandingView({ locale }: { locale: LandingLocale }) {
           </a>
 
           <nav className="hidden items-center gap-8 text-sm font-medium text-[#475569] md:flex" aria-label="Main">
+            <a href={priceCheckHref} className="transition-colors hover:text-[#0F172A]">{priceCheckLabel}</a>
             <a href="#features" className="transition-colors hover:text-[#0F172A]">{s.navFeatures}</a>
             <a href="#how" className="transition-colors hover:text-[#0F172A]">{s.navHow}</a>
             <a href="#pricing" className="transition-colors hover:text-[#0F172A]">{s.navPricing}</a>
@@ -308,6 +317,16 @@ export default function LandingView({ locale }: { locale: LandingLocale }) {
             </div>
 
             <p className="mt-4 text-xs text-[#64748B]">{s.ctaNote}</p>
+
+            {/* 免费钩子：已经有账单的人不必先注册，先去看到涨价再决定 */}
+            <Link
+              href={priceCheckHref}
+              className="mt-3 inline-flex items-center gap-2 rounded-full border border-brand/20 bg-white px-4 py-2 text-xs font-semibold text-[#1D4ED8] shadow-sm transition-colors hover:border-brand/40"
+            >
+              <TrendingUp className="h-3.5 w-3.5" />
+              {priceCheckHero}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
 
             <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-xs font-medium text-[#475569]">
               {[s.proof1, s.proof2, s.proof3].map((item) => (
@@ -528,6 +547,7 @@ export default function LandingView({ locale }: { locale: LandingLocale }) {
 
           <nav className="flex flex-wrap gap-x-8 gap-y-3 text-xs font-medium" aria-label="Footer">
             <a href="#features" className="transition-colors hover:text-white">{s.navFeatures}</a>
+            <a href={priceCheckHref} className="transition-colors hover:text-white">{priceCheckLabel}</a>
             <a href="#pricing" className="transition-colors hover:text-white">{s.navPricing}</a>
             <a href="#faq" className="transition-colors hover:text-white">{s.navFaq}</a>
             {/* 长文与问答独立成页，页脚给一条入口：爬虫从落地页能走到有正文的页面 */}

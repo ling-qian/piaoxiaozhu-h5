@@ -27,7 +27,13 @@ export const LOCALE_COOKIE = "px_locale";
 /** 与 Worker 侧 JWT 有效期一致（7 天） */
 const TOKEN_MAX_AGE = 60 * 60 * 24 * 7;
 
-function baseUrl(): string {
+/**
+ * Worker 后端地址。
+ *
+ * 导出给少数需要自己转发（比如公开比价上传图片）的 route handler 用；
+ * 业务调用仍然走 `apiFetch`，免得各自拼地址、各自处理错误。
+ */
+export function workerBaseUrl(): string {
   const url = process.env.WORKER_API_URL || process.env.NEXT_PUBLIC_API_URL;
   if (!url) throw new Error("未配置 WORKER_API_URL（后端地址）");
   return url.replace(/\/+$/, "");
@@ -84,7 +90,7 @@ export async function apiFetch<T = any>(path: string, opts: RequestOptions = {})
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const resp = await fetch(`${baseUrl()}${path}`, {
+  const resp = await fetch(`${workerBaseUrl()}${path}`, {
     method: opts.method ?? "GET",
     headers,
     body: opts.raw !== undefined ? opts.raw : opts.body === undefined ? undefined : JSON.stringify(opts.body),

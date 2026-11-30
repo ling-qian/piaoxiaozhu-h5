@@ -92,6 +92,9 @@ const PUBLIC_PREFIXES = [
   // 主题子文带 slug，用前缀一次覆盖，新增一篇不必再来改中间件
   "/guide/",
   "/zh/guide/",
+  // 免费比价：公开获客页，未登录的人要能直接上传两张账单
+  "/price-check",
+  "/zh/price-check",
 ];
 
 /**
@@ -113,6 +116,8 @@ const PUBLIC_EXACT = [
   "/zh/faq",
   "/about",
   "/zh/about",
+  // 免费比价的上传接口：页面本身公开，接口不能要求登录态
+  "/api/price-check",
   // 法务与联系页：推广渠道、支付审核、用户投诉都会直接访问，不能要求登录
   "/privacy",
   "/terms",
