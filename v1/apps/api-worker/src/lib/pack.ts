@@ -9,6 +9,8 @@
  * 「像问题但不是问题」的规则留给账目体检页，混进交付包会让会计怀疑整份数据。
  */
 
+import { findDuplicatePayments } from "./duplicate-payment";
+
 export interface PackRecord {
   id: string;
   direction: string;
@@ -36,6 +38,7 @@ export interface PackEvidence {
 
 export type ExceptionCode =
   | "duplicate_invoice_no"
+  | "duplicate_payment"
   | "missing_invoice"
   | "amount_outlier"
   | "missing_date";
@@ -47,7 +50,7 @@ export interface PackException {
   count: number;
   /** 涉及金额合计（元） */
   amount: number;
-  /** 重复发票号，或离群记录所属分类；其余为 null */
+  /** 重复发票号、重复付款的供应商，或离群记录所属分类；其余为 null */
   label: string | null;
   /** 离群金额是同类中位数的倍数；其余为 0 */
   ratio: number;
@@ -181,8 +184,8 @@ function buildCategories(records: PackRecord[], expense: number): PackCategory[]
     }));
 }
 
-/** 同一发票号出现多次：比文件哈希更接近会计要问的问题 */
-function findDuplicateInvoiceNo(records: PackRecord[]): PackException[] {
+/** 同一发票号出现多次的记录组；单独抽出来，重复付款要排除这些记录 */
+function duplicateInvoiceGroups(records: PackRecord[]): Array<[string, PackRecord[]]> {
   const byNo = new Map<string, PackRecord[]>();
   for (const r of records) {
     const no = (r.invoice_no ?? "").trim();
@@ -192,21 +195,47 @@ function findDuplicateInvoiceNo(records: PackRecord[]): PackException[] {
       byNo.set(no, arr);
     }
   }
+  return [...byNo.entries()].filter(([, group]) => group.length >= 2);
+}
 
-  const out: PackException[] = [];
-  for (const [no, group] of byNo) {
-    if (group.length < 2) continue;
-    out.push({
-      code: "duplicate_invoice_no",
-      severity: "high",
-      count: group.length,
-      amount: yuan(group.reduce((a, r) => a + toCents(r.amount), 0)),
-      label: no,
-      ratio: 0,
-      records: group.slice(0, 8).map(evidence),
+/** 同一发票号出现多次：比文件哈希更接近会计要问的问题 */
+function findDuplicateInvoiceNo(groups: Array<[string, PackRecord[]]>): PackException[] {
+  return groups.map(([no, group]) => ({
+    code: "duplicate_invoice_no" as const,
+    severity: "high" as const,
+    count: group.length,
+    amount: yuan(group.reduce((a, r) => a + toCents(r.amount), 0)),
+    label: no,
+    ratio: 0,
+    records: group.slice(0, 8).map(evidence),
+  }));
+}
+
+/**
+ * 同供应商、同金额、30 天内多笔：发票号之外的另一类重复付款。
+ *
+ * 传入全部记录：只把检测范围限在本月会漏掉「月末一笔、次月初一笔」的配对。
+ * 但只报至少有一笔落在本月的簇，否则同一组旧记录会在之后每个月重复出现。
+ */
+function findDuplicatePayment(
+  records: PackRecord[],
+  excludeIds: ReadonlySet<string>,
+  month: string
+): PackException[] {
+  return findDuplicatePayments(records, excludeIds)
+    .filter((d) => d.records.some((r) => dateOf(r).startsWith(month)))
+    .map((d) => {
+      const count = d.records.length;
+      return {
+        code: "duplicate_payment" as const,
+        severity: "medium" as const,
+        count,
+        amount: yuan(d.unit_cents * count),
+        label: d.merchant,
+        ratio: 0,
+        records: d.records.slice(0, 8).map(evidence),
+      };
     });
-  }
-  return out;
 }
 
 /** 缺票：支出既没有发票号，也没有任何上传文件 */
@@ -294,8 +323,14 @@ const SEVERITY_RANK: Record<PackException["severity"], number> = { high: 0, medi
 export function buildPack(records: PackRecord[], month: string, generatedAt: string): PackPayload {
   const inMonth = monthRecords(records, month);
   const summary = buildSummary(inMonth);
+  const invoiceGroups = duplicateInvoiceGroups(inMonth);
+  // 发票号已经报过的记录不再计为重复付款，否则同一笔钱在异常清单里出现两次
+  const invoiceDuplicateIds = new Set(
+    invoiceGroups.flatMap(([, group]) => group.map((r) => r.id))
+  );
   const exceptions = [
-    ...findDuplicateInvoiceNo(inMonth),
+    ...findDuplicateInvoiceNo(invoiceGroups),
+    ...findDuplicatePayment(records, invoiceDuplicateIds, month),
     ...findMissingInvoice(inMonth),
     ...findAmountOutliers(inMonth),
     ...findMissingDate(records),

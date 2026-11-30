@@ -70,6 +70,55 @@ describe("buildPack", () => {
     expect(dup!.label).toBe("12345678");
   });
 
+  it("同供应商同金额 30 天内报重复付款，定级 medium", () => {
+    const records = [
+      rec({ id: "a", amount: 120, merchant_name: "Pacific Produce", invoice_date: "2026-10-01" }),
+      rec({ id: "b", amount: 120, merchant_name: "pacific produce", invoice_date: "2026-10-18" }),
+    ];
+    const pack = buildPack(records, "2026-10", "2026-11-01T00:00:00Z");
+
+    const dup = pack.exceptions.find((e) => e.code === "duplicate_payment");
+    expect(dup).toBeDefined();
+    expect(dup!.severity).toBe("medium");
+    expect(dup!.count).toBe(2);
+    expect(dup!.amount).toBe(240);
+    expect(dup!.label).toBe("Pacific Produce");
+  });
+
+  it("跨月配对也能报：本月只有一笔，但 30 天内还有上月的一笔", () => {
+    const records = [
+      rec({ id: "a", amount: 120, merchant_name: "Pacific Produce", invoice_date: "2026-09-30" }),
+      rec({ id: "b", amount: 120, merchant_name: "Pacific Produce", invoice_date: "2026-10-02" }),
+    ];
+    const pack = buildPack(records, "2026-10", "2026-11-01T00:00:00Z");
+
+    const dup = pack.exceptions.find((e) => e.code === "duplicate_payment");
+    expect(dup).toBeDefined();
+    expect(dup!.count).toBe(2);
+    expect(dup!.amount).toBe(240);
+  });
+
+  it("整组都在上个月的重复付款不会在本月再次出现", () => {
+    const records = [
+      rec({ id: "a", invoice_date: "2026-09-10" }),
+      rec({ id: "b", invoice_date: "2026-09-20" }),
+    ];
+    const pack = buildPack(records, "2026-10", "2026-11-01T00:00:00Z");
+
+    expect(pack.exceptions.some((e) => e.code === "duplicate_payment")).toBe(false);
+  });
+
+  it("已按同一发票号报过的记录不再计为重复付款", () => {
+    const records = [
+      rec({ id: "a", amount: 30, invoice_no: "12345678" }),
+      rec({ id: "b", amount: 30, invoice_no: "12345678" }),
+    ];
+    const pack = buildPack(records, "2026-10", "2026-11-01T00:00:00Z");
+
+    expect(pack.exceptions.some((e) => e.code === "duplicate_invoice_no")).toBe(true);
+    expect(pack.exceptions.some((e) => e.code === "duplicate_payment")).toBe(false);
+  });
+
   it("没有发票号也没有文件的支出算缺票，有文件的不算", () => {
     const records = [
       rec({ id: "a", amount: 20, invoice_no: null, invoice_code: null, file_id: null }),

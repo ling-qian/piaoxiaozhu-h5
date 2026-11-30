@@ -7,6 +7,8 @@
  *   · 纯计算：不调大模型，规则能说清的事不需要花钱。
  */
 
+import { findDuplicatePayments } from "./duplicate-payment";
+
 export interface Finding {
   code: string;
   severity: "high" | "medium" | "low";
@@ -30,6 +32,8 @@ export interface ScanRecord {
   invoice_date: string | null;
   merchant_name: string | null;
   category_l1: string | null;
+  /** 查询里已经带了；缺省时按支出处理，与旧调用方的口径一致 */
+  direction?: string | null;
 }
 
 const MIN_SAMPLES_FOR_OUTLIER = 5;
@@ -75,8 +79,16 @@ export function scan(records: ScanRecord[]): Finding[] {
   const recs = records.filter(Boolean);
   if (recs.length === 0) return [];
 
+  const invoiceGroups = duplicateInvoiceGroups(recs);
+  const duplicateInvoices = checkDuplicateInvoiceNo(invoiceGroups);
+  // 发票号已报过的记录不再计为重复付款，避免同一笔钱被数两遍
+  const invoiceDuplicateIds = new Set(
+    invoiceGroups.flatMap(([, group]) => group.map((r) => r.id))
+  );
+
   const findings: Finding[] = [
-    ...checkDuplicateInvoiceNo(recs),
+    ...duplicateInvoices,
+    ...checkDuplicatePayment(recs, invoiceDuplicateIds),
     ...checkAmountOutlier(recs),
     ...checkConsecutiveInvoiceNo(recs),
     ...checkMerchantSpike(recs),
@@ -91,8 +103,8 @@ export function scan(records: ScanRecord[]): Finding[] {
   return findings;
 }
 
-/** 同一发票号码出现多次 = 可能重复报销（比文件哈希更接近业务问题） */
-function checkDuplicateInvoiceNo(records: ScanRecord[]): Finding[] {
+/** 同一发票号码出现多次的记录组 */
+function duplicateInvoiceGroups(records: ScanRecord[]): Array<[string, ScanRecord[]]> {
   const byNo = new Map<string, ScanRecord[]>();
   for (const r of records) {
     const no = (r.invoice_no ?? "").trim();
@@ -102,20 +114,42 @@ function checkDuplicateInvoiceNo(records: ScanRecord[]): Finding[] {
       byNo.set(no, arr);
     }
   }
+  return [...byNo.entries()].filter(([, group]) => group.length >= 2);
+}
 
-  const out: Finding[] = [];
-  for (const [no, group] of byNo) {
-    if (group.length < 2) continue;
+/** 同一发票号码出现多次 = 可能重复报销（比文件哈希更接近业务问题） */
+function checkDuplicateInvoiceNo(groups: Array<[string, ScanRecord[]]>): Finding[] {
+  return groups.map(([no, group]) => {
     const total = group.reduce((a, r) => a + amt(r), 0);
-    out.push({
+    return {
       code: "duplicate_invoice_no",
-      severity: "high",
+      severity: "high" as const,
       title: `同一张发票录了 ${group.length} 次`,
       detail: `发票号码 ${no} 出现 ${group.length} 次，合计 ${money(total)}。若是同一笔业务，存在重复记账。`,
       evidence: group.slice(0, 8).map(evidence),
-    });
-  }
-  return out;
+    };
+  });
+}
+
+/** 同供应商、同金额、30 天内多笔：两张不同的票付了同样的钱 */
+function checkDuplicatePayment(
+  records: ScanRecord[],
+  excludeIds: ReadonlySet<string>
+): Finding[] {
+  return findDuplicatePayments(records, excludeIds).map((d) => {
+    const shown = d.records.slice(0, 8);
+    const dates = shown.map((r) => dstr(r)).filter(Boolean);
+    const total = (d.unit_cents * d.records.length) / 100;
+    return {
+      code: "duplicate_payment",
+      severity: "medium",
+      title: `「${d.merchant}」有 ${d.records.length} 笔相同金额的支出`,
+      detail:
+        `分别记于 ${dates.join("、")}，每笔 ${money(d.unit_cents / 100)}，合计 ${money(total)}，` +
+        "间隔都在 30 天内。若为按月支付的固定账单可忽略；否则建议核对是否重复付款。",
+      evidence: shown.map(evidence),
+    };
+  });
 }
 
 /** 同分类内金额显著偏离：中位数倍数 + 标准差 双重条件，收紧误报 */

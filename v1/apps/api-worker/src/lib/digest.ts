@@ -33,6 +33,7 @@ const RECORD_COLUMNS = `id, direction, amount, tax_amount, invoice_date, merchan
 
 const LABELS: Record<string, string> = {
   duplicate_invoice_no: "Duplicate invoice number",
+  duplicate_payment: "Possible duplicate payment",
   missing_invoice: "Expense with no receipt",
   amount_outlier: "Unusual amount",
   missing_date: "Record with no date",
@@ -116,7 +117,7 @@ export function buildDigestEmail(opts: {
         </p>`
       : `
         <p style="margin:0 0 12px;font-size:15px;line-height:1.65;color:#0F172A">
-          Nothing unusual in ${label}. No duplicate invoice numbers, no expenses missing a receipt,
+          Nothing unusual in ${label}. No duplicate invoice numbers or payments, no expenses missing a receipt,
           no amounts far outside their category.
         </p>
         <p style="margin:0;font-size:13px;line-height:1.65;color:#64748B">
