@@ -171,6 +171,10 @@ export async function createRecordFromOcr(
   const project = await apiFetch<{ id: string; name: string }>(`/api/projects/${projectId}`).catch(() => null);
   if (!project) throw new Error("项目不存在");
 
+  // 原图在识别成功后才登记：识别失败就不留下一个没有票据记录的空文件。
+  // 登记失败也不阻断入账——代价是这条记录会被「待补票据」列为缺票。
+  let fileId: string | null = null;
+
   // 优先级：外部视觉模型字段 > 后端 OCR > 本地正则兜底
   let fields: {
     merchantName: string | null;
@@ -209,6 +213,14 @@ export async function createRecordFromOcr(
       isInvoice: ocr.is_invoice,
       invoiceWarning: ocr.invoice_warning,
     };
+
+    // 识别成功后再登记原图：以前只把字节发给 OCR，账号里没有这张票的原件，
+    // 没有发票号的小票会被「待补票据」误判成缺票。
+    try {
+      fileId = await registerSourceFile(projectId, imageFile);
+    } catch (e) {
+      console.warn("[upload] 原图登记失败，记录将按缺票处理:", e);
+    }
   } else {
     // 没有图片时只能吃传进来的文本，用本地正则兜底
     const extracted = extractFields(rawText);
@@ -251,7 +263,8 @@ export async function createRecordFromOcr(
   try {
     const created = await apiFetch<RecordPayload>("/api/records", {
       method: "POST",
-      body: { project_id: projectId, direction: "out", ...final },
+      // file_id 让票据记录指向原件；没有它，这张票在「待补票据」里永远算缺票
+      body: { project_id: projectId, direction: "out", file_id: fileId, ...final },
     });
     revalidatePath(`/project/${projectId}`);
     revalidatePath(`/report/${projectId}`);
@@ -466,15 +479,22 @@ export interface BillRecognition {
 }
 
 /**
- * 登记账单原图，拿到 file_id。
+ * 登记票据/账单原图，拿到 file_id。
  *
- * 批量入账靠 file_id 判断「这一批行属于同一张账单」，重复提交时才按行号补缺。
+ * 批量入账靠 file_id 判断「这一批行属于同一张账单」，重复提交时才按行号补缺；
+ * 单张小票靠它证明原件已经收下，「待补票据」才不会把刚传的票再算一遍缺票。
+ *
  * 走的是客户端直传那套接口，但 PUT 在服务端发起：服务端到对象存储没有
  * 浏览器 CORS 限制，H5 端不需要为一处上传单独配置跨域。
  */
-async function registerBillFile(projectId: string, file: File, bytes: ArrayBuffer): Promise<string> {
+async function registerSourceFile(
+  projectId: string,
+  file: File,
+  bytes?: ArrayBuffer
+): Promise<string> {
   const contentType = file.type || "application/octet-stream";
   const filename = file.name || "statement.jpg";
+  const data = bytes ?? (await file.arrayBuffer());
 
   // 带上 size 会把 content-length 签进 URL，COS 只接受同样大小的上传。
   // 服务端 PUT 的字节数与这里报的大小一致，签名才对得上。
@@ -482,7 +502,7 @@ async function registerBillFile(projectId: string, file: File, bytes: ArrayBuffe
     project_id: projectId,
     filename,
     content_type: contentType,
-    size: String(bytes.byteLength),
+    size: String(data.byteLength),
   });
   const signed = await apiFetch<{ file_id: string; file_key: string; upload_url: string }>(
     `/api/files/upload-url?${qs.toString()}`
@@ -491,7 +511,7 @@ async function registerBillFile(projectId: string, file: File, bytes: ArrayBuffe
   const put = await fetch(signed.upload_url, {
     method: "PUT",
     headers: { "Content-Type": contentType },
-    body: bytes,
+    body: data,
   });
   if (!put.ok) throw new Error(`图片上传失败（${put.status}）`);
 
@@ -551,7 +571,7 @@ export async function recognizeBill(projectId: string, imageFile: File): Promise
     contentType: "application/octet-stream",
   });
 
-  const fileId = await registerBillFile(projectId, imageFile, bytes).catch((e) => {
+  const fileId = await registerSourceFile(projectId, imageFile, bytes).catch((e) => {
     console.warn("[bill] 原图登记失败，本次不关联文件:", e);
     return null;
   });

@@ -126,7 +126,7 @@ const translations: Record<Locale, Record<string, string>> = {
 
     // 邮件收票
     "mine.inboxTitle": "邮件收票",
-    "mine.inboxDesc": "把票据照片作为附件发到这个地址，会自动识别并记进你最近的项目。",
+    "mine.inboxDesc": "把票据照片或 PDF 作为附件发到这个地址，会自动识别并记进你最近的项目。",
     "mine.inboxCopy": "复制地址",
     "mine.inboxCopied": "地址已复制",
     "mine.inboxDigest": "发一封「本月发现」测试邮件",
@@ -326,6 +326,23 @@ const translations: Record<Locale, Record<string, string>> = {
     "findings.outlier": "金额异常",
     "findings.missingDate": "没有日期",
     "findings.unit": "笔",
+
+    // 待补票据（项目页）
+    "outstanding.title": "待补票据",
+    "outstanding.empty": "所有支出都有票据文件或发票号，没有需要补的。",
+    "outstanding.unit": "笔",
+    "outstanding.copy": "复制提醒",
+    "outstanding.copied": "提醒文案已复制",
+    "outstanding.undated": "未填日期",
+    "outstanding.noMerchant": "未填供应商",
+    "outstanding.moreMonths": "还有 {n} 个月",
+    "outstanding.truncated": "记录较多，明细按最近 1000 笔汇总",
+    "outstanding.pendingFiles": "{n} 个邮件附件没能自动识别",
+    "outstanding.pendingFilesHint": "可能是扫描件、加密 PDF 或图片不清晰。请打开文件手动补录，或重新上传一份清晰版本。",
+    "outstanding.viewFile": "查看文件",
+    "outstanding.copyTitle": "【票小助】「{name}」还有 {count} 笔支出没有票据，合计 {amount}。",
+    "outstanding.copyLine": "- {month}：{count} 笔，{amount}（{suppliers}）",
+    "outstanding.copyFooter": "请把发票或小票拍照/转发到收票邮箱，或在这里补传：{link}",
 
     // 供应商价格历史
     "price.title": "供应商价格",
@@ -978,7 +995,7 @@ const translations: Record<Locale, Record<string, string>> = {
 
     // Email inbox
     "mine.inboxTitle": "Email your receipts",
-    "mine.inboxDesc": "Send a photo of a receipt as an attachment to this address. We read it and file it into your latest project.",
+    "mine.inboxDesc": "Send a receipt photo or PDF as an attachment to this address. We read it and file it into your latest project.",
     "mine.inboxCopy": "Copy address",
     "mine.inboxCopied": "Address copied",
     "mine.inboxDigest": "Send a sample monthly findings email",
@@ -1101,6 +1118,23 @@ const translations: Record<Locale, Record<string, string>> = {
     "findings.outlier": "Unusual amount",
     "findings.missingDate": "Missing date",
     "findings.unit": "",
+
+    // Missing receipts (project page)
+    "outstanding.title": "Missing receipts",
+    "outstanding.empty": "Every expense has a receipt file or invoice number. Nothing to chase.",
+    "outstanding.unit": "items",
+    "outstanding.copy": "Copy reminder",
+    "outstanding.copied": "Reminder copied",
+    "outstanding.undated": "No date",
+    "outstanding.noMerchant": "No supplier",
+    "outstanding.moreMonths": "{n} more months",
+    "outstanding.truncated": "Showing the latest 1000 entries",
+    "outstanding.pendingFiles": "{n} email attachments could not be read",
+    "outstanding.pendingFilesHint": "They may be scans, password-protected PDFs, or unclear images. Open the file to enter it manually, or upload a clearer copy.",
+    "outstanding.viewFile": "View file",
+    "outstanding.copyTitle": "[SortReceipts] \"{name}\" has {count} expenses without a receipt, {amount} in total.",
+    "outstanding.copyLine": "- {month}: {count} items, {amount} ({suppliers})",
+    "outstanding.copyFooter": "Snap or forward the receipts to your inbox address, or upload them here: {link}",
 
     // 供应商价格历史
     "price.title": "Supplier prices",

@@ -218,6 +218,94 @@ export interface ProjectFindings {
   findings: Finding[];
 }
 
+export interface OutstandingSupplier {
+  /** 供应商名；null 表示记录里没填 */
+  name: string | null;
+  count: number;
+  amount: number;
+}
+
+export interface OutstandingMonth {
+  /** YYYY-MM；null 表示记录没有日期 */
+  month: string | null;
+  count: number;
+  amount: number;
+  suppliers: OutstandingSupplier[];
+}
+
+export interface OutstandingFile {
+  id: string;
+  /** pdf / image */
+  contentType: string;
+  createdAt: string;
+  /** 签名展示地址；对象存储未配置时为 null */
+  viewUrl: string | null;
+}
+
+export interface OutstandingInvoices {
+  currency: string;
+  totalCount: number;
+  totalAmount: number;
+  /** 记录过多时只聚合最近 1000 笔 */
+  truncated: boolean;
+  months: OutstandingMonth[];
+  /** 邮件收票里没能识别的附件 */
+  pendingFiles: OutstandingFile[];
+}
+
+/**
+ * 项目页的「待补票据」。
+ *
+ * 缺票判定在后端与交付包共用同一条规则；这里只做字段名转换。
+ * 失败时返回 null，页面不显示这张卡，而不是给用户看一句报错。
+ */
+export async function getOutstandingInvoices(projectId: string): Promise<OutstandingInvoices | null> {
+  const session = await auth();
+  if (!session?.user) return null;
+
+  try {
+    const data = await apiFetch<{
+      currency: string;
+      total_count: number;
+      total_amount: number;
+      truncated: boolean;
+      months: Array<{
+        month: string | null;
+        count: number;
+        amount: number;
+        suppliers: Array<{ name: string | null; count: number; amount: number }>;
+      }>;
+      pending_files: Array<{
+        id: string;
+        content_kind: string;
+        created_at: string;
+        view_url: string | null;
+      }>;
+    }>(`/api/projects/${projectId}/outstanding`);
+
+    return {
+      currency: data.currency ?? "USD",
+      totalCount: data.total_count ?? 0,
+      totalAmount: data.total_amount ?? 0,
+      truncated: Boolean(data.truncated),
+      months: (data.months ?? []).map((m) => ({
+        month: m.month,
+        count: m.count ?? 0,
+        amount: m.amount ?? 0,
+        suppliers: m.suppliers ?? [],
+      })),
+      pendingFiles: (data.pending_files ?? []).map((f) => ({
+        id: f.id,
+        contentType: f.content_kind ?? "pdf",
+        createdAt: f.created_at,
+        viewUrl: f.view_url ?? null,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 项目页的「本月发现」。
  *

@@ -12,7 +12,12 @@ import { formatAmount } from "@/lib/utils";
 import { CATEGORIES, categoryLabel } from "@/lib/constants";
 import { deleteRecord, getRecords } from "@/lib/actions/record-actions";
 import { deleteProject, updateProjectCurrency } from "@/lib/actions/project-actions";
-import type { Finding, ProjectFindings } from "@/lib/actions/project-actions";
+import type {
+  Finding,
+  ProjectFindings,
+  OutstandingInvoices,
+  OutstandingMonth,
+} from "@/lib/actions/project-actions";
 import type { PriceRadar } from "@/lib/actions/price-actions";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/lib/i18n";
@@ -41,6 +46,7 @@ export default function ProjectDetailClient({
   initialRecords,
   initialNextCursor,
   findings,
+  outstanding,
   priceRadar,
 }: {
   projectId: string;
@@ -51,6 +57,8 @@ export default function ProjectDetailClient({
   initialNextCursor: string | null;
   /** 本月异常，取不到时为 null，整张卡不显示 */
   findings: ProjectFindings | null;
+  /** 待补票据，取不到时为 null，整张卡不显示 */
+  outstanding: OutstandingInvoices | null;
   /** 最近一次进价对比上一次，取不到时为 null，卡片改为空态提示 */
   priceRadar: PriceRadar | null;
 }) {
@@ -236,6 +244,16 @@ export default function ProjectDetailClient({
             findings={findings}
             currency={currencyCode}
             projectId={projectId}
+            t={t}
+          />
+        )}
+        {/* 待补票据：缺票支出按月份/供应商列出来，可复制提醒文案 */}
+        {outstanding && (
+          <OutstandingCard
+            data={outstanding}
+            projectName={stats.projectName}
+            projectId={projectId}
+            currency={currencyCode}
             t={t}
           />
         )}
@@ -552,6 +570,159 @@ function findingLabel(f: Finding, t: (key: string) => string): string {
   if (f.code === "missing_invoice") return t("findings.missingInvoice");
   if (f.code === "amount_outlier") return t("findings.outlier");
   return t("findings.missingDate");
+}
+
+/**
+ * 待补票据：缺票支出按月份/供应商列出来。
+ *
+ * 这张卡回答的是「月底之前还要补哪几张票」，所以只给三件事：
+ * 总数与总额、按月拆开的明细、一段可以直接转发给同事的提醒文案。
+ */
+function OutstandingCard({
+  data,
+  projectName,
+  projectId,
+  currency,
+  t,
+}: {
+  data: OutstandingInvoices;
+  projectName: string;
+  projectId: string;
+  currency: string;
+  t: (key: string) => string;
+}) {
+  const { locale } = useI18n();
+  const { showToast } = useToast();
+  const joiner = locale === "zh" ? "、" : ", ";
+  const topMonths = data.months.slice(0, 3);
+  const restMonths = data.months.length - topMonths.length;
+  const hasAny = data.totalCount > 0 || data.pendingFiles.length > 0;
+
+  async function handleCopy() {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const link = `${origin}/upload?project=${projectId}`;
+    const lines = [
+      t("outstanding.copyTitle")
+        .replace("{name}", projectName)
+        .replace("{count}", String(data.totalCount))
+        .replace("{amount}", formatMoney(data.totalAmount, currency)),
+    ];
+
+    for (const m of data.months) {
+      const names = m.suppliers
+        .slice(0, 5)
+        .map((s) => s.name || t("outstanding.noMerchant"))
+        .join(joiner);
+      lines.push(
+        t("outstanding.copyLine")
+          .replace("{month}", m.month ?? t("outstanding.undated"))
+          .replace("{count}", String(m.count))
+          .replace("{amount}", formatMoney(m.amount, currency))
+          .replace("{suppliers}", names)
+      );
+    }
+    lines.push(t("outstanding.copyFooter").replace("{link}", link));
+
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      showToast(t("outstanding.copied"), "success");
+    } catch {
+      showToast(t("pack.copyFailed"), "error");
+    }
+  }
+
+  function suppliersOf(m: OutstandingMonth): string {
+    const names = m.suppliers.slice(0, 3).map((s) => s.name || t("outstanding.noMerchant"));
+    const more = m.suppliers.length - names.length;
+    return names.join(joiner) + (more > 0 ? ` +${more}` : "");
+  }
+
+  return (
+    <div className="bg-white rounded-md p-4 shadow-card">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-[#0F172A]">{t("outstanding.title")}</h3>
+          {data.totalCount > 0 && (
+            <p className="text-xs text-[#64748B] mt-1">
+              {data.totalCount} {t("outstanding.unit")} ·{" "}
+              <span className="font-medium text-[#0F172A]">
+                {formatMoney(data.totalAmount, currency)}
+              </span>
+            </p>
+          )}
+        </div>
+        {data.totalCount > 0 && (
+          <button onClick={handleCopy} className="text-xs text-brand shrink-0 btn-press">
+            {t("outstanding.copy")}
+          </button>
+        )}
+      </div>
+
+      {!hasAny ? (
+        <p className="text-xs text-[#64748B] mt-2 leading-relaxed">{t("outstanding.empty")}</p>
+      ) : (
+        <>
+          {topMonths.length > 0 && (
+            <ul className="mt-2.5 space-y-2.5">
+              {topMonths.map((m) => (
+                <li key={m.month ?? "undated"}>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-sm text-[#0F172A]">
+                      {m.month ?? t("outstanding.undated")}
+                    </span>
+                    <span className="text-sm font-medium text-[#0F172A] shrink-0">
+                      {formatMoney(m.amount, currency)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#94A3B8] mt-0.5 truncate">
+                    {m.count} {t("outstanding.unit")}
+                    {suppliersOf(m) ? ` · ${suppliersOf(m)}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {restMonths > 0 && (
+            <p className="text-xs text-[#94A3B8] mt-2">
+              {t("outstanding.moreMonths").replace("{n}", String(restMonths))}
+            </p>
+          )}
+          {data.truncated && (
+            <p className="text-[11px] text-[#94A3B8] mt-1">{t("outstanding.truncated")}</p>
+          )}
+
+          {data.pendingFiles.length > 0 && (
+            <div className="mt-3 rounded-lg bg-[#FEF3C7] px-3 py-2">
+              <p className="text-xs text-[#92400E]">
+                {t("outstanding.pendingFiles").replace("{n}", String(data.pendingFiles.length))}
+              </p>
+              <p className="text-[11px] text-[#B45309] mt-0.5 leading-relaxed">
+                {t("outstanding.pendingFilesHint")}
+              </p>
+              <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1">
+                {data.pendingFiles.slice(0, 3).map((f) => (
+                  <span key={f.id} className="text-[11px] text-[#92400E]">
+                    {f.createdAt.slice(0, 10)}
+                    {f.viewUrl && (
+                      <a
+                        href={f.viewUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-brand underline ml-1"
+                      >
+                        {t("outstanding.viewFile")}
+                      </a>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 /** AI 经营分析入口 */
