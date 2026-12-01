@@ -238,15 +238,26 @@ function findDuplicatePayment(
     });
 }
 
+/**
+ * 缺票判定：支出既没有发票号，也没有任何上传文件。
+ *
+ * 项目页的「待补票据」与交付包的 missing_invoice 共用这一条，
+ * 否则同一笔支出会在两处得出不同结论。
+ */
+export function isMissingInvoice(
+  r: Pick<PackRecord, "direction" | "invoice_no" | "invoice_code" | "file_id">
+): boolean {
+  return (
+    r.direction !== "income" &&
+    !(r.invoice_no ?? "").trim() &&
+    !(r.invoice_code ?? "").trim() &&
+    !r.file_id
+  );
+}
+
 /** 缺票：支出既没有发票号，也没有任何上传文件 */
 function findMissingInvoice(records: PackRecord[]): PackException[] {
-  const missing = records.filter(
-    (r) =>
-      r.direction !== "income" &&
-      !(r.invoice_no ?? "").trim() &&
-      !(r.invoice_code ?? "").trim() &&
-      !r.file_id
-  );
+  const missing = records.filter(isMissingInvoice);
   if (missing.length === 0) return [];
   return [
     {

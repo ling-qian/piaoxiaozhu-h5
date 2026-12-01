@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { recognizeViaLLM } from "./ocr-vision";
+import { recognizeTextViaLLM, recognizeViaLLM } from "./ocr-vision";
 
 const ENV = {
   LLM_API_KEY: "key",
@@ -181,5 +181,37 @@ describe("recognizeViaLLM", () => {
     const r = await recognizeViaLLM("https://cos.example.com/img.jpg?sig=1", ENV);
     expect(r.ok).toBe(true);
     expect(r.data!.merchantName).toBe("GOLDEN WOK CAFE");
+  });
+});
+
+describe("recognizeTextViaLLM", () => {
+  it("PDF 文字走纯文本消息，不塞 image_url", async () => {
+    const bodies: Array<Record<string, any>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ choices: [{ message: { content: GOOD_JSON } }] }), {
+          status: 200,
+        });
+      })
+    );
+
+    const r = await recognizeTextViaLLM("Supplier invoice total 38.24", ENV);
+
+    expect(r.ok).toBe(true);
+    const content = bodies[0]!.messages[0].content;
+    // 文本模式用字符串，不混入任何图片 part
+    expect(typeof content).toBe("string");
+    expect(content).toContain("Supplier invoice total 38.24");
+    // 原文由调用方写入，模型不需要复述
+    expect(r.data!.rawText).toBeNull();
+  });
+
+  it("空文本直接返回 bad_response，不发请求", async () => {
+    const r = await recognizeTextViaLLM("   ", ENV);
+    expect(r.ok).toBe(false);
+    expect(r.failure).toBe("bad_response");
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
 });

@@ -1,17 +1,19 @@
 /**
- * 邮件收票：用户把票据照片作为附件发到自己的专属地址，直接进最近的项目。
+ * 邮件收票：用户把票据照片或 PDF 作为附件发到自己的专属地址，直接进最近的项目。
  *
  * 为什么要做这件事：注册、装应用、找上传按钮，每一步都在劝退。
  * 用户手上已经有票的时候，最省事的动作是「转发」。
  *
- * 三条边界：
- *   1. 只认图片附件（JPG/PNG/WebP/HEIC）。PDF 发票需要拆页渲染，先不做，
- *      收到 PDF 时静默跳过——宁可少收，也不要把解析不了的字节写进账里。
- *   2. 一封信最多处理 5 张，单张不超过 15MB。收票地址在邮件里传来传去，
+ * 四条边界：
+ *   1. 收图片与 PDF。图片走视觉模型；数字版 PDF 先提文字层再走文本模型；
+ *      扫描件/加密件提不出文字，保留原文件并标记 failed，进项目页「待确认」，
+ *      不再静默跳过。
+ *   2. 一封信最多处理 5 个附件，单个不超过 15MB。收票地址在邮件里传来传去，
  *      不设上限就等于把识别预算交给陌生人。
  *   3. 识别成功且入库才扣积分。识别失败不扣，与站内「确认入库才扣」一致。
+ *   4. 识别失败也留档：没有原文件，用户连「哪封信没进来」都查不到。
  */
-import PostalMime from "postal-mime";
+import PostalMime, { type Attachment } from "postal-mime";
 
 import type { Env } from "../env";
 import type { UserRow } from "../db/types";
@@ -19,12 +21,15 @@ import { cosPresignGet, cosPresignPut, cosPublicUrl } from "./cos";
 import { checkInvoice, deriveVerdict } from "./invoice-check";
 import { invoiceFingerprint } from "./invoice-identity";
 import type { Locale } from "./locale";
+import type { OcrResult } from "./ocr";
 import { recognize } from "./ocr";
+import { recognizeTextViaLLM } from "./ocr-vision";
+import { extractPdfText } from "./pdf-text";
 import { COST_INVOICE_OCR, consumePoints } from "./points";
 import { nowIso } from "./time";
 
 const MAX_ATTACHMENTS = 5;
-const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 
 const IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": ".jpg",
@@ -34,6 +39,18 @@ const IMAGE_TYPES: Record<string, string> = {
   "image/heic": ".heic",
   "image/heif": ".heif",
 };
+
+/** 入库结果。needs_review 表示原文件已留档，等用户确认或手动补录 */
+export type IngestStatus = "created" | "skipped" | "failed" | "needs_review";
+
+export interface IngestResult {
+  status: IngestStatus;
+  recordId?: string;
+  /** 失败原因码，只写日志与接口，不直接展示 */
+  reason?: string;
+}
+
+type AttachmentKind = "image" | "pdf";
 
 function localeOf(env: Env): Locale {
   return env.REGION === "cn" ? "zh" : "en";
@@ -51,13 +68,35 @@ function extensionOf(filename: string, contentType: string): string | null {
   return null;
 }
 
-/** 落一个文件到对象存储并登记。存储未配置或上传失败时返回 null，但票据仍可入库 */
+function isPdf(filename: string, contentType: string): boolean {
+  const mime = contentType.toLowerCase().trim();
+  if (mime === "application/pdf" || mime === "application/x-pdf") return true;
+  return /\.pdf$/i.test(filename || "");
+}
+
+/** 附件内容可能是 ArrayBuffer / Uint8Array / 字符串，统一成 ArrayBuffer */
+function toArrayBuffer(content: ArrayBuffer | Uint8Array | string): ArrayBuffer {
+  if (content instanceof ArrayBuffer) return content;
+  if (typeof content === "string") return new TextEncoder().encode(content).buffer as ArrayBuffer;
+  return new Uint8Array(content).buffer;
+}
+
+/**
+ * 落一个文件到对象存储并登记。
+ *
+ * `ocrStatus` 为 failed 时把 parse_status 一起标记失败：这类文件不会生成
+ * 票据记录，靠项目页的「待确认」列表让用户看到。
+ *
+ * 存储未配置或上传失败时返回 null，但票据仍可入库。
+ */
 async function storeFile(
   env: Env,
   user: UserRow,
   projectId: string,
   bytes: ArrayBuffer,
-  ext: string
+  ext: string,
+  kind: AttachmentKind,
+  ocrStatus: "pending" | "failed" = "pending"
 ): Promise<{ id: string; key: string; viewUrl: string } | null> {
   const { COS_BUCKET_NAME, COS_REGION, COS_SECRET_ID, COS_SECRET_KEY } = env;
   if (!COS_BUCKET_NAME || !COS_REGION || !COS_SECRET_ID || !COS_SECRET_KEY) return null;
@@ -82,43 +121,34 @@ async function storeFile(
   await env.DB.prepare(
     `INSERT INTO invoice_files
        (id, project_id, user_id, file_url, file_key, source, ocr_status, parse_status, created_at, file_hash, content_kind)
-     VALUES (?, ?, ?, ?, ?, 'email', 'pending', 'pending', ?, NULL, 'image')`
+     VALUES (?, ?, ?, ?, ?, 'email', ?, ?, ?, NULL, ?)`
   )
-    .bind(id, projectId, user.id, cosPublicUrl(COS_BUCKET_NAME, COS_REGION, key), key, nowIso())
+    .bind(
+      id,
+      projectId,
+      user.id,
+      cosPublicUrl(COS_BUCKET_NAME, COS_REGION, key),
+      key,
+      ocrStatus,
+      ocrStatus === "failed" ? "failed" : "pending",
+      nowIso(),
+      kind
+    )
     .run();
 
   return { id, key, viewUrl: await cosPresignGet({ ...common, expires: 3600 }) };
 }
 
-/**
- * 处理一张票据图片：识别 → 扣分 → 入库。
- *
- * 返回 `skipped` 时调用方不需要重试；`failed` 才值得记日志追查。
- */
-export async function ingestReceiptImage(
+/** 识别结果的统一入库：扣分 → 存文件 → 查重 → 自检 → 写记录 */
+async function saveRecognized(
   env: Env,
   user: UserRow,
   projectId: string,
   bytes: ArrayBuffer,
-  filename: string,
-  contentType: string
-): Promise<{ status: "created" | "skipped" | "failed"; recordId?: string }> {
-  const ext = extensionOf(filename, contentType);
-  if (!ext) {
-    console.warn("[inbound] 跳过非图片附件:", filename, contentType);
-    return { status: "skipped" };
-  }
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE_BYTES) {
-    console.warn("[inbound] 附件大小不合法:", filename, bytes.byteLength);
-    return { status: "skipped" };
-  }
-
-  const res = await recognize(bytes, env, 60_000, localeOf(env));
-  if (!res.ok || !res.data) {
-    console.error("[inbound] 识别失败:", filename, res.failure, res.message);
-    return { status: "failed" };
-  }
-
+  ext: string,
+  kind: AttachmentKind,
+  data: OcrResult
+): Promise<IngestResult> {
   const charged = await consumePoints(
     env.DB,
     user.id,
@@ -129,22 +159,21 @@ export async function ingestReceiptImage(
   );
   if (!charged.ok) {
     console.warn("[inbound] 积分不足，未入库:", user.id);
-    return { status: "skipped" };
+    return { status: "skipped", reason: "no_points" };
   }
 
-  const d = res.data;
-  const file = await storeFile(env, user, projectId, bytes, ext);
+  const file = await storeFile(env, user, projectId, bytes, ext, kind);
 
   const id = crypto.randomUUID();
   const ts = nowIso();
-  const cents = d.amount === null ? null : Math.round(d.amount * 100);
+  const cents = data.amount === null ? null : Math.round(data.amount * 100);
 
   const fp = await invoiceFingerprint({
     invoiceType: null,
-    invoiceCode: d.invoiceCode,
-    invoiceNo: d.invoiceNo,
-    sellerTaxNo: d.taxNo,
-    invoiceDate: d.invoiceDate,
+    invoiceCode: data.invoiceCode,
+    invoiceNo: data.invoiceNo,
+    sellerTaxNo: data.taxNo,
+    invoiceDate: data.invoiceDate,
     totalAmountCents: cents,
   });
 
@@ -159,16 +188,16 @@ export async function ingestReceiptImage(
   }
 
   const checks = checkInvoice({
-    invoiceCode: d.invoiceCode,
-    invoiceNo: d.invoiceNo,
-    sellerTaxNo: d.taxNo,
-    invoiceDate: d.invoiceDate,
+    invoiceCode: data.invoiceCode,
+    invoiceNo: data.invoiceNo,
+    sellerTaxNo: data.taxNo,
+    invoiceDate: data.invoiceDate,
     totalAmountCents: cents,
-    taxAmountCents: d.taxAmount === null ? null : Math.round(d.taxAmount * 100),
+    taxAmountCents: data.taxAmount === null ? null : Math.round(data.taxAmount * 100),
   });
   const verdict = deriveVerdict(checks);
 
-  const note = d.invoiceWarning ?? d.category?.reason ?? null;
+  const note = data.invoiceWarning ?? data.category?.reason ?? null;
 
   await env.DB.prepare(
     `INSERT INTO invoice_records (
@@ -185,18 +214,18 @@ export async function ingestReceiptImage(
       projectId,
       file?.id ?? null,
       user.id,
-      d.merchantName,
-      d.taxNo,
-      d.amount,
-      d.taxAmount,
-      d.invoiceDate,
-      d.invoiceCode,
-      d.invoiceNo,
-      d.category?.code ?? null,
-      d.category?.l1 ?? null,
-      d.category?.l2 ?? null,
-      d.ocrConfidence,
-      d.rawText,
+      data.merchantName,
+      data.taxNo,
+      data.amount,
+      data.taxAmount,
+      data.invoiceDate,
+      data.invoiceCode,
+      data.invoiceNo,
+      data.category?.code ?? null,
+      data.category?.l1 ?? null,
+      data.category?.l2 ?? null,
+      data.ocrConfidence,
+      data.rawText,
       note,
       ts,
       ts,
@@ -210,12 +239,90 @@ export async function ingestReceiptImage(
     .run();
 
   if (file) {
-    await env.DB.prepare("UPDATE invoice_files SET ocr_status = 'done' WHERE id = ?")
+    await env.DB.prepare(
+      "UPDATE invoice_files SET ocr_status = 'done', parse_status = 'done' WHERE id = ?"
+    )
       .bind(file.id)
       .run();
   }
 
   return { status: "created", recordId: id };
+}
+
+/**
+ * 处理一张票据图片：识别 → 入库。
+ *
+ * 返回 `skipped` 时调用方不需要重试；`failed` 才值得记日志追查。
+ */
+export async function ingestReceiptImage(
+  env: Env,
+  user: UserRow,
+  projectId: string,
+  bytes: ArrayBuffer,
+  filename: string,
+  contentType: string
+): Promise<IngestResult> {
+  const ext = extensionOf(filename, contentType);
+  if (!ext) {
+    console.warn("[inbound] 跳过非图片附件:", filename, contentType);
+    return { status: "skipped", reason: "not_image" };
+  }
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+    console.warn("[inbound] 附件大小不合法:", filename, bytes.byteLength);
+    return { status: "skipped", reason: "bad_size" };
+  }
+
+  const res = await recognize(bytes, env, 60_000, localeOf(env));
+  if (!res.ok || !res.data) {
+    console.error("[inbound] 识别失败:", filename, res.failure, res.message);
+    return { status: "failed", reason: res.failure ?? "recognize_failed" };
+  }
+
+  return saveRecognized(env, user, projectId, bytes, ext, "image", res.data);
+}
+
+/**
+ * 处理一份 PDF：提文字 → 文本识别 → 入库。
+ *
+ * 提不出文字（扫描件、加密件、损坏件）时不写票据记录，但把原文件留在
+ * invoice_files 里并标记 failed。项目页的「待确认」列表会把它列出来，
+ * 用户能看到「这封信收到了，只是没读出来」。
+ */
+export async function ingestReceiptPdf(
+  env: Env,
+  user: UserRow,
+  projectId: string,
+  bytes: ArrayBuffer,
+  filename: string,
+  contentType: string
+): Promise<IngestResult> {
+  if (!isPdf(filename, contentType)) {
+    return { status: "skipped", reason: "not_pdf" };
+  }
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+    console.warn("[inbound] PDF 大小不合法:", filename, bytes.byteLength);
+    return { status: "skipped", reason: "bad_size" };
+  }
+
+  const extracted = await extractPdfText(bytes);
+  if (!extracted.ok) {
+    console.warn("[inbound] PDF 提不出文字:", filename, extracted.reason, extracted.message);
+    const file = await storeFile(env, user, projectId, bytes, ".pdf", "pdf", "failed");
+    if (!file) console.warn("[inbound] PDF 未能留档（对象存储不可用）:", filename);
+    return { status: "needs_review", reason: extracted.reason };
+  }
+
+  const res = await recognizeTextViaLLM(extracted.text, env, localeOf(env));
+  if (!res.ok || !res.data) {
+    console.error("[inbound] PDF 识别失败:", filename, res.failure, res.message);
+    const file = await storeFile(env, user, projectId, bytes, ".pdf", "pdf", "failed");
+    if (!file) console.warn("[inbound] PDF 未能留档（对象存储不可用）:", filename);
+    return { status: "failed", reason: res.failure ?? "recognize_failed" };
+  }
+
+  // 原文由我们写入：模型只负责抽字段，不复述整篇文档
+  const data: OcrResult = { ...res.data, rawText: extracted.text.slice(0, 8_000) };
+  return saveRecognized(env, user, projectId, bytes, ".pdf", "pdf", data);
 }
 
 /** 找用户最近的项目；一个项目都没有就建一个，否则收来的票无处安放 */
@@ -272,26 +379,38 @@ export async function handleReceiptEmail(message: ForwardableEmailMessage, env: 
     return;
   }
 
-  const images = (parsed.attachments ?? []).filter((a) =>
-    extensionOf(a.filename ?? "", a.mimeType ?? "") !== null
-  );
-  if (images.length === 0) {
-    console.warn("[inbound] 没有可识别的图片附件:", to);
+  // 图片与 PDF 都收；其他附件（Word、压缩包）仍然跳过，但会在日志里留痕
+  const supported = (parsed.attachments ?? []).flatMap((att: Attachment): Array<{
+    att: Attachment;
+    kind: AttachmentKind;
+  }> => {
+    const filename = att.filename ?? "";
+    const contentType = att.mimeType ?? "";
+    if (extensionOf(filename, contentType)) return [{ att, kind: "image" }];
+    if (isPdf(filename, contentType)) return [{ att, kind: "pdf" }];
+    return [];
+  });
+
+  if (supported.length === 0) {
+    console.warn("[inbound] 没有可识别的图片或 PDF 附件:", to);
+    // 退信而不是静默丢弃：发信人至少知道这封信没被接收
+    message.setReject("No supported attachments: send JPG/PNG/WebP/HEIC images or PDF files");
     return;
   }
 
   const projectId = await resolveProjectId(env, user);
-  const limit = Math.min(images.length, MAX_ATTACHMENTS);
+  const limit = Math.min(supported.length, MAX_ATTACHMENTS);
 
-  for (const att of images.slice(0, limit)) {
-    const bytes =
-      att.content instanceof ArrayBuffer
-        ? att.content
-        : new Uint8Array(att.content as Uint8Array).buffer;
-    await ingestReceiptImage(env, user, projectId, bytes as ArrayBuffer, att.filename ?? "", att.mimeType ?? "");
+  for (const { att, kind } of supported.slice(0, limit)) {
+    const bytes = toArrayBuffer(att.content);
+    const result =
+      kind === "pdf"
+        ? await ingestReceiptPdf(env, user, projectId, bytes, att.filename ?? "", att.mimeType ?? "")
+        : await ingestReceiptImage(env, user, projectId, bytes, att.filename ?? "", att.mimeType ?? "");
+    console.log("[inbound] 附件处理完成:", att.filename, kind, result.status, result.reason ?? "");
   }
 
-  if (images.length > limit) {
-    console.warn(`[inbound] 附件 ${images.length} 张，只处理前 ${limit} 张`);
+  if (supported.length > limit) {
+    console.warn(`[inbound] 附件 ${supported.length} 个，只处理前 ${limit} 个`);
   }
 }

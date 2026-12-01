@@ -17,7 +17,7 @@ import { assertHourlyLimit } from "../lib/rate-limit";
 
 const router = new Hono<{ Bindings: Env; Variables: { user: UserRow } }>();
 
-/** 票据图片只接受这些类型：不做校验的话，任意文件都能进对象存储 */
+/** 票据原图只接受这些类型：不做校验的话，任意文件都能进对象存储 */
 const ALLOWED_IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": ".jpg",
   "image/png": ".png",
@@ -27,17 +27,26 @@ const ALLOWED_IMAGE_TYPES: Record<string, string> = {
 };
 const ALLOWED_IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"]);
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+// 与上传页、OCR 接口保持同一个 15MB 上限：网页端识别通过后要登记原图，
+// 这里若仍是 10MB，12MB 的照片会出现「识别成功但原件没存下」的割裂状态
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+const MAX_PDF_BYTES = 15 * 1024 * 1024;
 const MAX_XML_BYTES = 5 * 1024 * 1024;
 const MAX_OFD_BYTES = 20 * 1024 * 1024;
 
-// 数电票归档：XML 是数据本体，OFD 是版式文件，两者都不做 OCR
+// 数电票归档：XML 是数据本体，OFD 是版式文件；PDF 是供应商发票的常见格式。
+// 三者都不走站内 OCR（PDF 走单独的文本提取链路）。
 const DOCUMENT_KIND_BY_MIME: Record<string, string> = {
   "text/xml": "xml",
   "application/xml": "xml",
   "application/ofd": "ofd",
+  "application/pdf": "pdf",
 };
-const DOCUMENT_KIND_BY_EXT: Record<string, string> = { ".xml": "xml", ".ofd": "ofd" };
+const DOCUMENT_KIND_BY_EXT: Record<string, string> = {
+  ".xml": "xml",
+  ".ofd": "ofd",
+  ".pdf": "pdf",
+};
 
 const UPLOAD_URL_TTL = 900;
 /** 展示地址有效期：够用户看完一张票，又不至于被长期转发 */
@@ -69,12 +78,13 @@ function classifyUpload(filename: string, contentType: string): { kind: string; 
     return { kind: "image", ext: ext === ".jpeg" ? ".jpeg" : ext };
   }
 
-  throw badRequest("不支持的文件类型，请上传 JPG/PNG/WebP 图片，或数电票 XML/OFD");
+  throw badRequest("不支持的文件类型，请上传 JPG/PNG/WebP 图片、PDF，或数电票 XML/OFD");
 }
 
 function maxBytes(kind: string): number {
   if (kind === "xml") return MAX_XML_BYTES;
   if (kind === "ofd") return MAX_OFD_BYTES;
+  if (kind === "pdf") return MAX_PDF_BYTES;
   return MAX_IMAGE_BYTES;
 }
 

@@ -12,6 +12,8 @@ import { Hono } from "hono";
 import type { Env } from "../env";
 import type { PackRecord } from "../lib/pack";
 import { buildPack, currentMonth, isMonthKey, previousMonth, renderPackCsv } from "../lib/pack";
+import { buildOutstanding } from "../lib/outstanding";
+import { cosPresignGet } from "../lib/cos";
 import type { UserRow } from "../db/types";
 import { badRequest, forbidden, isUuid, notFound } from "../lib/http";
 import { effectivePlanCode, getPlan } from "../lib/plans";
@@ -148,6 +150,62 @@ router.get("/projects/:projectId/findings", async (c) => {
     record_count: pack.summary.record_count,
     exceptions: pack.exceptions,
   });
+});
+
+/**
+ * 项目页的「待补票据」：缺票支出按月份/供应商聚合 + 没能识别的邮件附件。
+ *
+ * 缺票只看「支出且没有发票号、没有文件」，与交付包同口径。
+ * 待确认文件只列邮件来源：站内上传失败由上传页当场提示，混进来会让清单变吵。
+ */
+router.get("/projects/:projectId/outstanding", async (c) => {
+  const u = c.get("user");
+  const projectId = c.req.param("projectId");
+  if (!isUuid(projectId)) throw notFound("Project not found");
+  const project = await assertProject(c.env.DB, projectId, u.id);
+
+  const outstanding = buildOutstanding(
+    await loadRecords(c.env.DB, projectId, u.id),
+    project.currency ?? "USD"
+  );
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, content_kind, created_at, file_key FROM invoice_files
+     WHERE project_id = ? AND user_id = ? AND source = 'email' AND ocr_status = 'failed'
+     ORDER BY created_at DESC LIMIT 20`
+  )
+    .bind(projectId, u.id)
+    .all<{ id: string; content_kind: string; created_at: string; file_key: string }>();
+
+  const { COS_BUCKET_NAME, COS_REGION, COS_SECRET_ID, COS_SECRET_KEY } = c.env;
+  const pendingFiles = await Promise.all(
+    (results ?? []).map(async (f) => {
+      let viewUrl: string | null = null;
+      if (COS_BUCKET_NAME && COS_REGION && COS_SECRET_ID && COS_SECRET_KEY) {
+        try {
+          viewUrl = await cosPresignGet({
+            bucket: COS_BUCKET_NAME,
+            region: COS_REGION,
+            secretId: COS_SECRET_ID,
+            secretKey: COS_SECRET_KEY,
+            key: f.file_key,
+            expires: 3600,
+          });
+        } catch (e) {
+          // 签不出展示地址不影响清单本身，前端会退化成纯文字
+          console.warn("[outstanding] 生成文件展示地址失败:", f.id, e);
+        }
+      }
+      return {
+        id: f.id,
+        content_kind: f.content_kind,
+        created_at: f.created_at,
+        view_url: viewUrl,
+      };
+    })
+  );
+
+  return c.json({ ...outstanding, pending_files: pendingFiles });
 });
 
 router.get("/projects/:projectId/pack/csv", async (c) => {

@@ -11,7 +11,7 @@ import type { Env } from "../env";
 import type { UserRow } from "../db/types";
 import { verifyUnsubscribe, runFindingsDigest } from "../lib/digest";
 import { runPriceDigest } from "../lib/price-digest";
-import { ingestReceiptImage, resolveProjectId } from "../lib/inbound";
+import { ingestReceiptImage, ingestReceiptPdf, resolveProjectId } from "../lib/inbound";
 import { currentMonth } from "../lib/pack";
 import { nowIso } from "../lib/time";
 
@@ -118,18 +118,26 @@ router.post("/email/inbound/test", async (c) => {
     return c.json({ detail: "data_base64 不是合法的 base64" }, 400);
   }
 
+  const filename = String(body?.filename ?? "receipt.jpg");
+  const contentType = String(body?.content_type ?? "image/jpeg");
+  // PDF 与图片走两条链路：PDF 先把文字层提出来，扫描件会返回 needs_review
+  const isPdf = contentType.toLowerCase() === "application/pdf" || /\.pdf$/i.test(filename);
+
   const projectId = await resolveProjectId(c.env, u);
-  const result = await ingestReceiptImage(
-    c.env,
-    u,
-    projectId,
-    bytes,
-    String(body?.filename ?? "receipt.jpg"),
-    String(body?.content_type ?? "image/jpeg")
-  );
+  const result = isPdf
+    ? await ingestReceiptPdf(c.env, u, projectId, bytes, filename, contentType)
+    : await ingestReceiptImage(c.env, u, projectId, bytes, filename, contentType);
 
   const status = result.status === "created" ? 201 : result.status === "failed" ? 502 : 200;
-  return c.json({ status: result.status, record_id: result.recordId ?? null, project_id: projectId }, status);
+  return c.json(
+    {
+      status: result.status,
+      reason: result.reason ?? null,
+      record_id: result.recordId ?? null,
+      project_id: projectId,
+    },
+    status
+  );
 });
 
 /** 退订：链接里带签名，不需要登录也能点 */

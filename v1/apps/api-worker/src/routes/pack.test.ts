@@ -136,3 +136,31 @@ describe("交付包导出的套餐拦截", () => {
     expect(res.status).toBe(200);
   });
 });
+
+describe("待补票据", () => {
+  it("没有缺票记录时返回空清单，而不是 404", async () => {
+    const res = await makeApp(user("free")).request(
+      `/projects/${PROJECT_ID}/outstanding`,
+      {},
+      env
+    );
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      total_count: number;
+      total_amount: number;
+      months: unknown[];
+      pending_files: unknown[];
+    };
+    expect(body.total_count).toBe(0);
+    expect(body.total_amount).toBe(0);
+    expect(body.months).toEqual([]);
+    expect(body.pending_files).toEqual([]);
+  });
+
+  it("项目 id 不是 uuid 时返回 404", async () => {
+    const res = await makeApp(user("free")).request("/projects/not-a-uuid/outstanding", {}, env);
+
+    expect(res.status).toBe(404);
+  });
+});
