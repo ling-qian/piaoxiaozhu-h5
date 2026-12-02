@@ -364,6 +364,51 @@ describe("PATCH /records/:id 查重", () => {
     const recompute = prepared.find((p) => p.sql.includes("SET invoice_fingerprint"))!;
     expect(recompute.args[3]).toBe("red");
   });
+
+  it("人工修改自动移出复核队列", async () => {
+    const { app, env, prepared } = makeApp({
+      existing: makeRecordRow(),
+      created: makeRecordRow({ review_status: "confirmed" }),
+    });
+
+    const res = await app.request(
+      `/api/records/${RECORD_ID}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ merchant_name: "New Shop" }),
+      },
+      env
+    );
+
+    expect(res.status).toBe(200);
+    const update = prepared.find((p) =>
+      p.sql.startsWith("UPDATE invoice_records SET merchant_name")
+    )!;
+    expect(update.sql).toContain("review_status = 'confirmed'");
+    expect(update.sql).toContain("reviewed_at = ?");
+    // reviewed_at / updated_at / id 三个绑定值
+    expect(update.args).toHaveLength(4);
+    expect(update.args.at(-1)).toBe(RECORD_ID);
+  });
+});
+
+describe("GET /records/:id 复核字段", () => {
+  it("老数据默认 pending 且视为票据", async () => {
+    const { app, env } = makeApp({ created: makeRecordRow() });
+
+    const res = await app.request(`/api/records/${RECORD_ID}`, {}, env);
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      review_status: string;
+      reviewed_at: string | null;
+      is_invoice: number;
+    };
+    expect(body.review_status).toBe("pending");
+    expect(body.reviewed_at).toBeNull();
+    expect(body.is_invoice).toBe(1);
+  });
 });
 
 describe("GET /records/:id 明细与红票", () => {

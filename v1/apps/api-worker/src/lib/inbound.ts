@@ -262,9 +262,9 @@ async function saveRecognized(
        invoice_fingerprint, fingerprint_strength, duplicate_of,
        verify_status, verify_detail, verify_checked_at,
        dedupe_key, invoice_status, related_record_id, related_match,
-       duplicate_match, dedupe_checked_at
+       duplicate_match, dedupe_checked_at, is_invoice
      ) VALUES (?, ?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?,
-               ?, ?, ?, ?, ?, ?)`
+               ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
@@ -297,7 +297,8 @@ async function saveRecognized(
       relatedRecordId,
       relatedMatch,
       duplicateMatch,
-      ts
+      ts,
+      data.isInvoice ? 1 : 0
     )
     .run();
 

@@ -20,6 +20,9 @@ uploads/
 .DS_Store
 **/.DS_Store
 
+# 数据库备份（含生产数据，不进仓库）
+backup-*.sql
+
 # 部署产物（不进仓库）
 px-deploy.zip
 v1-codebundle.zip

@@ -77,6 +77,9 @@ function toPayload(r: InvoiceRecordRow) {
     // 列表/详情 JOIN 出来的首次重复来源；单条查询没有时为空
     duplicate_project_name: r.duplicate_project_name ?? null,
     duplicate_created_at: r.duplicate_created_at ?? null,
+    review_status: r.review_status ?? "pending",
+    reviewed_at: r.reviewed_at ?? null,
+    is_invoice: r.is_invoice ?? 1,
   };
 }
 
@@ -578,8 +581,12 @@ router.patch("/records/:id", async (c) => {
   if (sets.length === 0) throw badRequest("没有要更新的字段");
 
   sets.push("is_manual_corrected = 1");
+  // 用户改过字段就不再留在复核队列；「不是重复」也通过这里确认
+  sets.push("review_status = 'confirmed'");
+  sets.push("reviewed_at = ?");
   sets.push("updated_at = ?");
-  args.push(nowIso());
+  const reviewedAt = nowIso();
+  args.push(reviewedAt, reviewedAt);
 
   await c.env.DB.prepare(`UPDATE invoice_records SET ${sets.join(", ")} WHERE id = ?`)
     .bind(...args, id)

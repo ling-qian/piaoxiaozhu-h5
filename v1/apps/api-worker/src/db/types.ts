@@ -90,6 +90,47 @@ export interface InvoiceRecordRow {
   /** 列表/详情 JOIN 出来的首次重复来源，不是表列 */
   duplicate_project_name?: string | null;
   duplicate_created_at?: string | null;
+  /** 复核状态：pending / confirmed / ignored */
+  review_status?: string | null;
+  reviewed_at?: string | null;
+  /** 识别结果是否明确为票据；0 进复核队列 */
+  is_invoice?: number | null;
+}
+
+/** 送货/退货/补送单：手动登记，行项目与发票行勾稽 */
+export interface DeliveryNoteRow {
+  id: string;
+  user_id: string;
+  project_id: string;
+  /** delivery / return / redelivery */
+  kind: string;
+  merchant_name: string | null;
+  note_no: string | null;
+  note_date: string | null;
+  amount: number | null;
+  note: string | null;
+  /** open / ignored */
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeliveryNoteLineRow {
+  id: string;
+  note_id: string;
+  user_id: string;
+  project_id: string;
+  line_no: number;
+  item_name: string;
+  quantity: number | null;
+  unit: string | null;
+  unit_price: number | null;
+  amount: number | null;
+  invoice_line_id: string | null;
+  invoice_record_id: string | null;
+  /** unmatched / matched / mismatch */
+  match_status: string;
+  created_at: string;
 }
 
 /** 发票明细行：只服务价格历史与明细展示，不进会计汇总 */
