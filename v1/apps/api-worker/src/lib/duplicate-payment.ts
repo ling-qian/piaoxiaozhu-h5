@@ -20,6 +20,8 @@ export interface PaymentCandidate {
   category_l1?: string | null;
   /** normal / red；红票是抵扣，不是付款 */
   invoice_status?: string | null;
+  /** 人工放行「不是重复」的时间；非空时不参与重复付款判断 */
+  duplicate_released_at?: string | null;
 }
 
 export interface DuplicatePayment<T extends PaymentCandidate> {
@@ -83,6 +85,7 @@ export function findDuplicatePayments<T extends PaymentCandidate>(
   for (const record of records) {
     if (record.direction === "income") continue;
     if (record.invoice_status === "red") continue;
+    if (record.duplicate_released_at) continue;
     if (excludeIds.has(record.id)) continue;
     if (PERIODIC_CATEGORIES.has(categoryKey(record.category_l1))) continue;
 

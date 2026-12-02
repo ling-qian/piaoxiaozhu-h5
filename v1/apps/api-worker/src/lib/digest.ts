@@ -29,7 +29,8 @@ export interface DigestContent {
 }
 
 const RECORD_COLUMNS = `id, direction, amount, tax_amount, invoice_date, merchant_name,
-  category_l1, category_l2, invoice_no, invoice_code, file_id, reason, invoice_status`;
+  category_l1, category_l2, invoice_no, invoice_code, file_id, reason, invoice_status,
+  duplicate_released_at`;
 
 const LABELS: Record<string, string> = {
   duplicate_invoice_no: "Duplicate invoice number",

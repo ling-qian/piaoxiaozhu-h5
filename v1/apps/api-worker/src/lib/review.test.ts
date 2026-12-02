@@ -90,6 +90,14 @@ describe("reviewReasons", () => {
     expect(reviewReasons({ ...base, duplicate_of: "dup-1" })).toEqual([
       "suspected_duplicate",
     ]);
+    // 人工放行后不再算疑似重复
+    expect(
+      reviewReasons({
+        ...base,
+        duplicate_of: "dup-1",
+        duplicate_released_at: "2026-12-01T00:00:00Z",
+      })
+    ).toEqual([]);
     expect(
       reviewReasons({ ...base, invoice_status: "red", related_record_id: null })
     ).toEqual(["unmatched_red"]);

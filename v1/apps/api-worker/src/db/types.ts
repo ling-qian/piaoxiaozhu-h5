@@ -95,6 +95,8 @@ export interface InvoiceRecordRow {
   reviewed_at?: string | null;
   /** 识别结果是否明确为票据；0 进复核队列 */
   is_invoice?: number | null;
+  /** 人工放行「不是重复」的时间；非空时 duplicate_of 仅作追溯 */
+  duplicate_released_at?: string | null;
 }
 
 /** 送货/退货/补送单：手动登记，行项目与发票行勾稽 */

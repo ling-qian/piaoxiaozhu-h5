@@ -64,7 +64,9 @@ function toPayload(r: InvoiceRecordRow) {
     invoice_fingerprint: r.invoice_fingerprint,
     fingerprint_strength: r.fingerprint_strength,
     duplicate_of: r.duplicate_of,
-    is_duplicate: Boolean(r.duplicate_of),
+    // 人工放行后仍保留 duplicate_of 供追溯，但不再算重复
+    is_duplicate: Boolean(r.duplicate_of) && !r.duplicate_released_at,
+    duplicate_released_at: r.duplicate_released_at ?? null,
     verify_status: r.verify_status,
     verify_detail: detail,
     verify_checked_at: r.verify_checked_at,
@@ -628,6 +630,20 @@ router.patch("/records/:id", async (c) => {
   });
   const invoiceStatus = detectInvoiceStatus(mergedRawText);
 
+  // 人工放行绑定的是当时的「票号 + 日期 + 金额」；身份变了就要重新判断，
+  // 否则改完票号仍会被旧的放行记录挡掉。
+  if (
+    existing.duplicate_released_at &&
+    (dedupeKey !== (existing.dedupe_key ?? null) ||
+      invoiceStatus !== (existing.invoice_status ?? "normal"))
+  ) {
+    await c.env.DB.prepare(
+      "UPDATE invoice_records SET duplicate_released_at = NULL WHERE id = ? AND user_id = ?"
+    )
+      .bind(id, u.id)
+      .run();
+  }
+
   let duplicateOf: string | null = null;
   let duplicateMatch: string | null = null;
   let relatedRecordId: string | null = null;
@@ -699,6 +715,55 @@ router.patch("/records/:id", async (c) => {
   if (!fresh) throw notFound("Record not found");
   return c.json(toPayload(fresh));
 })
+
+/**
+ * 人工放行：确认「不是重复」，保留两条记录。
+ *
+ * 只写 duplicate_released_at，不改 duplicate_of/金额/复核状态：
+ * 放行的是查重结论，不是把票据整张确认掉，其他异常仍应留在复核队列里。
+ */
+router.post("/records/:id/duplicate-release", async (c) => {
+  const u = c.get("user");
+  const id = c.req.param("id");
+  if (!isUuid(id)) throw notFound("Record not found");
+
+  const row = await c.env.DB.prepare(
+    "SELECT id, duplicate_of FROM invoice_records WHERE id = ? AND user_id = ?"
+  )
+    .bind(id, u.id)
+    .first<{ id: string; duplicate_of: string | null }>();
+  if (!row) throw notFound("Record not found");
+  if (!row.duplicate_of) throw badRequest("当前记录没有重复标记");
+
+  const ts = nowIso();
+  await c.env.DB.prepare(
+    "UPDATE invoice_records SET duplicate_released_at = ?, updated_at = ? WHERE id = ? AND user_id = ?"
+  )
+    .bind(ts, ts, id, u.id)
+    .run();
+  return c.json({ ok: true, duplicate_released_at: ts });
+});
+
+/** 撤销放行：恢复重复提示与异常检测 */
+router.delete("/records/:id/duplicate-release", async (c) => {
+  const u = c.get("user");
+  const id = c.req.param("id");
+  if (!isUuid(id)) throw notFound("Record not found");
+
+  const row = await c.env.DB.prepare(
+    "SELECT id FROM invoice_records WHERE id = ? AND user_id = ?"
+  )
+    .bind(id, u.id)
+    .first<{ id: string }>();
+  if (!row) throw notFound("Record not found");
+
+  await c.env.DB.prepare(
+    "UPDATE invoice_records SET duplicate_released_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?"
+  )
+    .bind(nowIso(), id, u.id)
+    .run();
+  return c.json({ ok: true });
+});
 
 router.get("/records/:id", async (c) => {
   const u = c.get("user");

@@ -28,6 +28,8 @@ export interface PackRecord {
   item_name?: string | null;
   /** normal / red；红票是抵扣，不参与缺票与重复付款 */
   invoice_status?: string | null;
+  /** 人工放行「不是重复」的时间；非空时不再算重复 */
+  duplicate_released_at?: string | null;
 }
 
 export interface PackEvidence {
@@ -190,6 +192,7 @@ function buildCategories(records: PackRecord[], expense: number): PackCategory[]
 function duplicateInvoiceGroups(records: PackRecord[]): Array<[string, PackRecord[]]> {
   const byNo = new Map<string, PackRecord[]>();
   for (const r of records) {
+    if (r.duplicate_released_at) continue;
     const no = (r.invoice_no ?? "").trim();
     if (no.length >= 8) {
       const arr = byNo.get(no) ?? [];

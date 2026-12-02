@@ -119,6 +119,22 @@ describe("buildPack", () => {
     expect(pack.exceptions.some((e) => e.code === "duplicate_payment")).toBe(false);
   });
 
+  it("人工放行的记录不再报重复发票号与重复付款", () => {
+    const records = [
+      rec({ id: "a", amount: 30, invoice_no: "12345678" }),
+      rec({
+        id: "b",
+        amount: 30,
+        invoice_no: "12345678",
+        duplicate_released_at: "2026-10-20T00:00:00Z",
+      }),
+    ];
+    const pack = buildPack(records, "2026-10", "2026-11-01T00:00:00Z");
+
+    expect(pack.exceptions.some((e) => e.code === "duplicate_invoice_no")).toBe(false);
+    expect(pack.exceptions.some((e) => e.code === "duplicate_payment")).toBe(false);
+  });
+
   it("没有发票号也没有文件的支出算缺票，有文件的不算", () => {
     const records = [
       rec({ id: "a", amount: 20, invoice_no: null, invoice_code: null, file_id: null }),

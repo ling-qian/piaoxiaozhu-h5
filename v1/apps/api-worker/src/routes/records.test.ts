@@ -37,6 +37,8 @@ interface DbOptions {
   expectation?: Record<string, unknown> | null;
   /** 详情接口里已关联的红票 */
   linkedRed?: Record<string, unknown>[];
+  /** 放行/撤销接口读到的记录 */
+  releaseTarget?: { id: string; duplicate_of: string | null } | null;
 }
 
 function makeDb(options: DbOptions = {}) {
@@ -56,6 +58,12 @@ function makeDb(options: DbOptions = {}) {
           if (sql.includes("CASE WHEN r.dedupe_key")) return options.duplicate ?? null;
           if (sql.includes("SELECT * FROM invoice_records WHERE id = ?")) {
             return options.existing ?? null;
+          }
+          if (sql.includes("SELECT id, duplicate_of FROM invoice_records")) {
+            return options.releaseTarget ?? null;
+          }
+          if (sql.includes("SELECT id FROM invoice_records WHERE id = ? AND user_id = ?")) {
+            return options.releaseTarget ? { id: options.releaseTarget.id } : null;
           }
           if (sql.includes("LEFT JOIN invoice_records d")) return options.created ?? null;
           if (sql.includes("JOIN invoice_records o")) return options.redDetail ?? null;
@@ -433,6 +441,102 @@ describe("PATCH /records/:id 查重", () => {
     expect(update.args).toHaveLength(4);
     expect(update.args.at(-1)).toBe(RECORD_ID);
   });
+
+  it("改票号或金额后清除旧的人工放行", async () => {
+    const { app, env, prepared } = makeApp({
+      existing: makeRecordRow({
+        dedupe_key: "v1|OLD|2026-11-20|10045",
+        duplicate_of: "record-old",
+        duplicate_released_at: "2026-11-21T00:00:00Z",
+      }),
+      created: makeRecordRow({
+        amount: 120,
+        dedupe_key: "v1|INV001|2026-11-20|12000",
+      }),
+    });
+
+    const res = await app.request(
+      `/api/records/${RECORD_ID}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount: 120 }),
+      },
+      env
+    );
+
+    expect(res.status).toBe(200);
+    expect(prepared.some((p) => p.sql.includes("duplicate_released_at = NULL"))).toBe(true);
+  });
+});
+
+describe("POST /records/:id/duplicate-release", () => {
+  it("非法 id 或记录不存在返回 404", async () => {
+    const invalid = makeApp();
+    const bad = await invalid.app.request(
+      "/api/records/not-a-uuid/duplicate-release",
+      { method: "POST" },
+      invalid.env
+    );
+    expect(bad.status).toBe(404);
+
+    const missing = makeApp({ releaseTarget: null });
+    const res = await missing.app.request(
+      `/api/records/${RECORD_ID}/duplicate-release`,
+      { method: "POST" },
+      missing.env
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("没有重复标记时返回 400", async () => {
+    const { app, env } = makeApp({
+      releaseTarget: { id: RECORD_ID, duplicate_of: null },
+    });
+    const res = await app.request(
+      `/api/records/${RECORD_ID}/duplicate-release`,
+      { method: "POST" },
+      env
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("放行成功只写放行时间，不改金额", async () => {
+    const { app, env, prepared } = makeApp({
+      releaseTarget: { id: RECORD_ID, duplicate_of: "record-old" },
+    });
+    const res = await app.request(
+      `/api/records/${RECORD_ID}/duplicate-release`,
+      { method: "POST" },
+      env
+    );
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; duplicate_released_at: string };
+    expect(body.ok).toBe(true);
+    expect(typeof body.duplicate_released_at).toBe("string");
+
+    const update = prepared.find((p) => p.sql.includes("duplicate_released_at = ?"))!;
+    expect(update.sql).not.toContain("amount");
+    expect(update.sql).not.toContain("review_status");
+  });
+});
+
+describe("DELETE /records/:id/duplicate-release", () => {
+  it("撤销成功清空放行时间", async () => {
+    const { app, env, prepared } = makeApp({
+      releaseTarget: { id: RECORD_ID, duplicate_of: "record-old" },
+    });
+    const res = await app.request(
+      `/api/records/${RECORD_ID}/duplicate-release`,
+      { method: "DELETE" },
+      env
+    );
+
+    expect(res.status).toBe(200);
+    const update = prepared.find((p) => p.sql.includes("duplicate_released_at = NULL"))!;
+    expect(update).toBeDefined();
+  });
 });
 
 describe("GET /records/:id 复核字段", () => {
@@ -450,6 +554,28 @@ describe("GET /records/:id 复核字段", () => {
     expect(body.review_status).toBe("pending");
     expect(body.reviewed_at).toBeNull();
     expect(body.is_invoice).toBe(1);
+  });
+
+  it("人工放行后不再标为重复，但保留首次记录信息", async () => {
+    const { app, env } = makeApp({
+      created: makeRecordRow({
+        duplicate_of: "record-old",
+        duplicate_released_at: "2026-12-01T00:00:00Z",
+        duplicate_project_name: "老项目",
+      }),
+    });
+
+    const res = await app.request(`/api/records/${RECORD_ID}`, {}, env);
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      is_duplicate: boolean;
+      duplicate_of: string | null;
+      duplicate_released_at: string | null;
+    };
+    expect(body.is_duplicate).toBe(false);
+    expect(body.duplicate_of).toBe("record-old");
+    expect(body.duplicate_released_at).toBe("2026-12-01T00:00:00Z");
   });
 });
 

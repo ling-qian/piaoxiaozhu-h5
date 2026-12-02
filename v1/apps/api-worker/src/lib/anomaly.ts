@@ -37,6 +37,8 @@ export interface ScanRecord {
   dedupe_key?: string | null;
   /** normal / red；红冲票不参与重复检测 */
   invoice_status?: string | null;
+  /** 人工放行「不是重复」的时间；非空时不参与重复检测 */
+  duplicate_released_at?: string | null;
   /** 查询里已经带了；缺省时按支出处理，与旧调用方的口径一致 */
   direction?: string | null;
 }
@@ -118,6 +120,7 @@ function duplicateInvoiceGroups(records: ScanRecord[]): Array<[string, ScanRecor
   const byKey = new Map<string, ScanRecord[]>();
   for (const r of records) {
     if (r.invoice_status === "red") continue;
+    if (r.duplicate_released_at) continue;
     const key = r.dedupe_key ?? normalizeInvoiceNo(r.invoice_no);
     if (key.length >= 8) {
       const arr = byKey.get(key) ?? [];

@@ -41,6 +41,7 @@ export interface ReviewQueueRow {
   reason: string | null;
   duplicate_of: string | null;
   duplicate_match: string | null;
+  duplicate_released_at: string | null;
   duplicate_project_name: string | null;
   duplicate_created_at: string | null;
   invoice_status: string | null;
@@ -81,6 +82,7 @@ export function reviewReasons(row: {
   invoice_date: string | null;
   is_invoice?: number | null;
   duplicate_of?: string | null;
+  duplicate_released_at?: string | null;
   invoice_status?: string | null;
   related_record_id?: string | null;
 }): ReviewReason[] {
@@ -92,7 +94,7 @@ export function reviewReasons(row: {
   if (!hasText(row.merchant_name)) reasons.push("missing_merchant");
   if (!hasText(row.invoice_date)) reasons.push("missing_date");
   if (row.is_invoice === 0) reasons.push("non_invoice");
-  if (row.duplicate_of) reasons.push("suspected_duplicate");
+  if (row.duplicate_of && !row.duplicate_released_at) reasons.push("suspected_duplicate");
   if (row.invoice_status === "red" && !row.related_record_id) reasons.push("unmatched_red");
   return reasons;
 }
@@ -106,7 +108,7 @@ const QUEUE_FILTER = `(
   OR r.merchant_name IS NULL OR TRIM(r.merchant_name) = ''
   OR r.invoice_date IS NULL OR r.invoice_date = ''
   OR r.is_invoice = 0
-  OR r.duplicate_of IS NOT NULL
+  OR (r.duplicate_of IS NOT NULL AND r.duplicate_released_at IS NULL)
   OR (r.invoice_status = 'red' AND r.related_record_id IS NULL)
 )`;
 
@@ -133,7 +135,7 @@ export async function loadReviewQueue(
               COALESCE(SUM(CASE WHEN r.merchant_name IS NULL OR TRIM(r.merchant_name) = '' THEN 1 ELSE 0 END), 0) AS missing_merchant,
               COALESCE(SUM(CASE WHEN r.invoice_date IS NULL OR r.invoice_date = '' THEN 1 ELSE 0 END), 0) AS missing_date,
               COALESCE(SUM(CASE WHEN r.is_invoice = 0 THEN 1 ELSE 0 END), 0) AS non_invoice,
-              COALESCE(SUM(CASE WHEN r.duplicate_of IS NOT NULL THEN 1 ELSE 0 END), 0) AS suspected_duplicate,
+              COALESCE(SUM(CASE WHEN r.duplicate_of IS NOT NULL AND r.duplicate_released_at IS NULL THEN 1 ELSE 0 END), 0) AS suspected_duplicate,
               COALESCE(SUM(CASE WHEN r.invoice_status = 'red' AND r.related_record_id IS NULL THEN 1 ELSE 0 END), 0) AS unmatched_red
          FROM invoice_records r
         WHERE ${BASE_WHERE} AND ${QUEUE_FILTER}`
@@ -154,7 +156,7 @@ export async function loadReviewQueue(
     .prepare(
       `SELECT r.id, r.project_id, r.merchant_name, r.amount, r.invoice_date,
               r.direction, r.confidence, r.reason, r.duplicate_of, r.duplicate_match,
-              r.invoice_status, r.related_record_id, r.is_invoice, r.created_at,
+              r.duplicate_released_at, r.invoice_status, r.related_record_id, r.is_invoice, r.created_at,
               d.created_at AS duplicate_created_at,
               dp.name AS duplicate_project_name
          FROM invoice_records r

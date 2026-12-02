@@ -145,6 +145,9 @@ CREATE TABLE IF NOT EXISTS invoice_records (
   related_match         TEXT,
   -- 命中重复时的匹配方式：dedupe_key / legacy_fingerprint。
   duplicate_match       TEXT,
+  -- 人工放行「不是重复」的时间；非空时不再算重复、不进复核与异常清单。
+  -- 线上库是后加的列，迁移脚本见 db/migrations/2026-12-02-duplicate-release.sql
+  duplicate_released_at TEXT,
   -- 该行是否跑过查重回填；没票号/日期/金额的行 key 恒为 NULL，靠它避免反复扫描。
   dedupe_checked_at     TEXT,
   -- 复核状态：pending / confirmed / ignored。

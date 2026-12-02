@@ -74,6 +74,14 @@ describe("findDuplicatePayments", () => {
     expect(groups).toHaveLength(0);
   });
 
+  it("人工放行的记录不参与重复付款", () => {
+    const groups = findDuplicatePayments([
+      pay({ id: "a" }),
+      pay({ id: "b", duplicate_released_at: "2026-10-10T00:00:00Z" }),
+    ]);
+    expect(groups).toHaveLength(0);
+  });
+
   it("只报支出，收入不参与", () => {
     const groups = findDuplicatePayments([
       pay({ id: "a", direction: "income" }),
