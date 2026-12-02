@@ -14,6 +14,7 @@ import { useState } from "react";
 import PageHeader from "@/components/page-header";
 import { useToast } from "@/components/toast";
 import { formatMoney } from "@/lib/currency";
+import { releaseDuplicate } from "@/lib/actions/record-actions";
 import {
   bulkReview,
   type ReviewQueueItemView,
@@ -50,6 +51,7 @@ export default function ReviewClient({
   const [items, setItems] = useState<ReviewQueueItemView[]>(queue?.items ?? []);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [releasingId, setReleasingId] = useState<string | null>(null);
 
   const total = queue ? queue.total : 0;
   const allSelected = items.length > 0 && selected.size === items.length;
@@ -65,6 +67,38 @@ export default function ReviewClient({
       else next.add(id);
       return next;
     });
+  }
+
+  /**
+   * 快捷放行「不是重复」。
+   *
+   * 只去掉重复这一个原因；如果还缺金额/日期，记录应继续留在队列里，
+   * 所以不能像批量确认那样整条移走。
+   */
+  async function handleRelease(item: ReviewQueueItemView) {
+    if (releasingId) return;
+    setReleasingId(item.id);
+    const ok = await releaseDuplicate(item.id, projectId);
+    setReleasingId(null);
+    if (!ok) {
+      showToast(t("duplicate.releaseFailed"), "error");
+      return;
+    }
+
+    setItems((prev) =>
+      prev.flatMap((row) => {
+        if (row.id !== item.id) return [row];
+        const reasons = row.reasons.filter((r) => r !== "suspected_duplicate");
+        return reasons.length === 0 ? [] : [{ ...row, reasons }];
+      })
+    );
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.delete(item.id);
+      return next;
+    });
+    showToast(t("duplicate.released"), "success");
+    router.refresh();
   }
 
   async function handleBulk(action: "confirm" | "ignore") {
@@ -150,6 +184,8 @@ export default function ReviewClient({
                 currency={currency}
                 checked={selected.has(item.id)}
                 onToggle={() => toggleOne(item.id)}
+                onRelease={() => handleRelease(item)}
+                releasing={releasingId === item.id}
                 t={t}
               />
             ))}
@@ -168,6 +204,8 @@ function ReviewRow({
   currency,
   checked,
   onToggle,
+  onRelease,
+  releasing,
   t,
 }: {
   item: ReviewQueueItemView;
@@ -175,6 +213,8 @@ function ReviewRow({
   currency: string;
   checked: boolean;
   onToggle: () => void;
+  onRelease: () => void;
+  releasing: boolean;
   t: (key: string) => string;
 }) {
   const router = useRouter();
@@ -223,7 +263,16 @@ function ReviewRow({
             </p>
           )}
 
-          <div className="mt-2 flex justify-end">
+          <div className="mt-2 flex items-center justify-end gap-3">
+            {item.reasons.includes("suspected_duplicate") && (
+              <button
+                onClick={onRelease}
+                disabled={releasing}
+                className="text-xs text-[#B45309] btn-press disabled:opacity-50"
+              >
+                {t("review.release")}
+              </button>
+            )}
             <button
               onClick={() => router.push(`/result?recordId=${item.id}&project=${projectId}`)}
               className="text-xs text-brand btn-press"

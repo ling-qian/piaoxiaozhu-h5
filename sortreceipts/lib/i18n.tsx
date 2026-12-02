@@ -500,6 +500,21 @@ const translations: Record<Locale, Record<string, string>> = {
     "record.duplicateSource": "{project} · {date} · {reason}",
     "record.duplicateReason.dedupe_key": "票号+日期+金额相同",
     "record.duplicateReason.legacy_fingerprint": "旧指纹匹配",
+    "review.release": "不是重复",
+
+    // 人工放行「不是重复」
+    "duplicate.title": "疑似重复",
+    "duplicate.subtitle": "系统认为这张票与另一条记录是同一张：{source}",
+    "duplicate.viewOriginal": "查看首次记录",
+    "duplicate.release": "不是重复，保留",
+    "duplicate.releasing": "处理中…",
+    "duplicate.releaseFailed": "操作失败，请稍后再试",
+    "duplicate.released": "已标记为不是重复",
+    "duplicate.releasedTitle": "已标记为不是重复",
+    "duplicate.releasedHint": "这张票不会再出现在重复提醒、复核队列与异常清单里；两条记录都保留在账目中。",
+    "duplicate.undo": "撤销放行",
+    "duplicate.undone": "已恢复重复提醒",
+    "duplicate.undoFailed": "撤销失败，请稍后再试",
 
     // 发票明细
     "lines.title": "票据明细",
@@ -1496,6 +1511,21 @@ const translations: Record<Locale, Record<string, string>> = {
     "record.duplicateSource": "{project} · {date} · {reason}",
     "record.duplicateReason.dedupe_key": "same invoice no. + date + amount",
     "record.duplicateReason.legacy_fingerprint": "matched legacy fingerprint",
+    "review.release": "Not a duplicate",
+
+    // Manual "not a duplicate" release
+    "duplicate.title": "Possible duplicate",
+    "duplicate.subtitle": "This record looks like the same invoice as another one: {source}",
+    "duplicate.viewOriginal": "View original",
+    "duplicate.release": "Not a duplicate, keep it",
+    "duplicate.releasing": "Working…",
+    "duplicate.releaseFailed": "Something went wrong. Please try again.",
+    "duplicate.released": "Marked as not a duplicate",
+    "duplicate.releasedTitle": "Marked as not a duplicate",
+    "duplicate.releasedHint": "This record will no longer appear in duplicate alerts, the review queue or exception lists. Both records stay in the books.",
+    "duplicate.undo": "Undo",
+    "duplicate.undone": "Duplicate alert restored",
+    "duplicate.undoFailed": "Could not undo. Please try again.",
 
     // Invoice lines
     "lines.title": "Invoice lines",

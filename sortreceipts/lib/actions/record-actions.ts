@@ -93,6 +93,7 @@ interface RecordPayload {
   fingerprint_strength: string | null;
   duplicate_of: string | null;
   is_duplicate: boolean;
+  duplicate_released_at?: string | null;
   verify_status: string | null;
   verify_detail: unknown;
   verify_checked_at: string | null;
@@ -141,6 +142,8 @@ function serializeRecord(r: RecordPayload) {
     isManualCorrected: r.is_manual_corrected,
     rawText: r.raw_text,
     isDuplicate: r.is_duplicate,
+    duplicateRecordId: r.duplicate_of,
+    duplicateReleasedAt: r.duplicate_released_at ?? null,
     verifyStatus: r.verify_status,
     verifyDetail: r.verify_detail,
     dedupeKey: r.dedupe_key,
@@ -530,6 +533,45 @@ export async function updateRecord(
   revalidatePath(`/project/${updated.project_id}`);
   revalidatePath(`/report/${updated.project_id}`);
   return serializeRecord(updated);
+}
+
+/**
+ * 人工放行「不是重复」。
+ *
+ * 只改查重结论，不删记录、不改金额；项目页/账目体检/交付包会同步不再报这条重复。
+ * 失败返回 false，由页面提示。
+ */
+export async function releaseDuplicate(
+  recordId: string,
+  projectId?: string
+): Promise<boolean> {
+  const session = await auth();
+  if (!session?.user) return false;
+
+  try {
+    await apiFetch(`/api/records/${recordId}/duplicate-release`, { method: "POST" });
+    if (projectId) revalidatePath(`/project/${projectId}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 撤销放行，恢复重复提示 */
+export async function undoDuplicateRelease(
+  recordId: string,
+  projectId?: string
+): Promise<boolean> {
+  const session = await auth();
+  if (!session?.user) return false;
+
+  try {
+    await apiFetch(`/api/records/${recordId}/duplicate-release`, { method: "DELETE" });
+    if (projectId) revalidatePath(`/project/${projectId}`);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function deleteRecord(id: string) {

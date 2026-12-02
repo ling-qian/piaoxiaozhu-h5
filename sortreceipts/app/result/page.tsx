@@ -5,7 +5,13 @@ import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CATEGORIES, CATEGORY_MAP, categoryLabel, resolveCategoryCode } from "@/lib/constants";
 import { formatAmount } from "@/lib/utils";
-import { getRecord, updateRecord, createManualRecord } from "@/lib/actions/record-actions";
+import {
+  getRecord,
+  updateRecord,
+  createManualRecord,
+  releaseDuplicate,
+  undoDuplicateRelease,
+} from "@/lib/actions/record-actions";
 import type {
   RecordLineView,
   LineCheckView,
@@ -30,6 +36,15 @@ import InvoiceDetailCard from "@/components/invoice-detail-card";
 interface ProjectOption {
   id: string;
   name: string;
+}
+
+/** 结果页顶部的查重结论；releasedAt 非空表示用户已放行 */
+interface DuplicateInfo {
+  recordId: string | null;
+  projectName: string | null;
+  createdAt: string | null;
+  match: string | null;
+  releasedAt: string | null;
 }
 
 interface RecordData {
@@ -57,6 +72,12 @@ interface RecordData {
   imageUrl: string | null;
   invoiceStatus?: string;
   relatedMatch?: string | null;
+  isDuplicate?: boolean;
+  duplicateRecordId?: string | null;
+  duplicateReleasedAt?: string | null;
+  duplicateMatch?: string | null;
+  duplicateProjectName?: string | null;
+  duplicateCreatedAt?: string | null;
   lines?: RecordLineView[];
   lineCheck?: LineCheckView | null;
   red?: RedDetailView | null;
@@ -109,6 +130,8 @@ function ResultContent() {
   const [invoiceStatus, setInvoiceStatus] = useState("normal");
   const [red, setRed] = useState<RedDetailView | null>(null);
   const [credit, setCredit] = useState<CreditDetailView | null>(null);
+  const [duplicate, setDuplicate] = useState<DuplicateInfo | null>(null);
+  const [duplicateBusy, setDuplicateBusy] = useState(false);
   const [showOriginalImage, setShowOriginalImage] = useState(false);
 
   useEffect(() => {
@@ -154,6 +177,17 @@ function ResultContent() {
           setInvoiceStatus(record.invoiceStatus ?? "normal");
           setRed(record.red ?? null);
           setCredit(record.credit ?? null);
+          setDuplicate(
+            record.isDuplicate || record.duplicateReleasedAt
+              ? {
+                  recordId: record.duplicateRecordId ?? null,
+                  projectName: record.duplicateProjectName ?? null,
+                  createdAt: record.duplicateCreatedAt ?? null,
+                  match: record.duplicateMatch ?? null,
+                  releasedAt: record.duplicateReleasedAt ?? null,
+                }
+              : null
+          );
         }
         setLoading(false);
       });
@@ -207,6 +241,36 @@ function ResultContent() {
     }
   }
 
+  async function handleReleaseDuplicate() {
+    if (!recordId || duplicateBusy) return;
+    setDuplicateBusy(true);
+    const ok = await releaseDuplicate(recordId, activeProjectId);
+    setDuplicateBusy(false);
+    if (!ok) {
+      showToast(t("duplicate.releaseFailed"), "error");
+      return;
+    }
+    setDuplicate((prev) =>
+      prev ? { ...prev, releasedAt: new Date().toISOString() } : prev
+    );
+    showToast(t("duplicate.released"), "success");
+    router.refresh();
+  }
+
+  async function handleUndoDuplicate() {
+    if (!recordId || duplicateBusy) return;
+    setDuplicateBusy(true);
+    const ok = await undoDuplicateRelease(recordId, activeProjectId);
+    setDuplicateBusy(false);
+    if (!ok) {
+      showToast(t("duplicate.undoFailed"), "error");
+      return;
+    }
+    setDuplicate((prev) => (prev ? { ...prev, releasedAt: null } : prev));
+    showToast(t("duplicate.undone"), "success");
+    router.refresh();
+  }
+
   if (loading) {
     return <PageSpinner text={t("result.loadingRecord")} />;
   }
@@ -240,6 +304,22 @@ function ResultContent() {
         {/* 置信度卡片 — 仅非手动录入时展示 */}
         {!isManual && recordId && (
           <ConfidenceCard confidence={confidence} rawText={rawText} />
+        )}
+
+        {/* 查重结论：人工放行后仍保留记录，可随时撤销 */}
+        {!isManual && recordId && duplicate && (
+          <DuplicateCard
+            duplicate={duplicate}
+            busy={duplicateBusy}
+            onRelease={handleReleaseDuplicate}
+            onUndo={handleUndoDuplicate}
+            onOpenOriginal={() => {
+              if (!duplicate.recordId) return;
+              router.push(
+                `/result?recordId=${duplicate.recordId}&project=${activeProjectId}`
+              );
+            }}
+          />
         )}
 
         {/* 表单 */}
@@ -902,6 +982,80 @@ function RedCreditCard({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * 查重结论卡片。
+ *
+ * 放行不是删除：两张票都保留在账里，只是不再出现在重复提醒、复核队列与异常清单。
+ * 放行绑定当前票号+日期+金额；之后改这三项会重新判重。
+ */
+function DuplicateCard({
+  duplicate,
+  busy,
+  onRelease,
+  onUndo,
+  onOpenOriginal,
+}: {
+  duplicate: DuplicateInfo;
+  busy: boolean;
+  onRelease: () => void;
+  onUndo: () => void;
+  onOpenOriginal: () => void;
+}) {
+  const { t } = useI18n();
+  const released = Boolean(duplicate.releasedAt);
+  const reason =
+    duplicate.match === "legacy_fingerprint"
+      ? t("record.duplicateReason.legacy_fingerprint")
+      : t("record.duplicateReason.dedupe_key");
+  const source = t("record.duplicateSource")
+    .replace("{project}", duplicate.projectName || "-")
+    .replace("{date}", duplicate.createdAt?.slice(0, 10) || "-")
+    .replace("{reason}", reason);
+
+  return (
+    <div className={`rounded-md p-4 shadow-card ${released ? "bg-[#F0FDF4]" : "bg-[#FEF2F2]"}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3
+            className={`text-sm font-semibold ${released ? "text-[#047857]" : "text-[#B91C1C]"}`}
+          >
+            {released ? t("duplicate.releasedTitle") : t("duplicate.title")}
+          </h3>
+          <p className="mt-1 text-xs leading-relaxed text-[#475569]">
+            {released
+              ? t("duplicate.releasedHint")
+              : t("duplicate.subtitle").replace("{source}", source)}
+          </p>
+        </div>
+        {duplicate.recordId && (
+          <button onClick={onOpenOriginal} className="shrink-0 text-xs text-brand btn-press">
+            {t("duplicate.viewOriginal")}
+          </button>
+        )}
+      </div>
+      <div className="mt-3 flex justify-end">
+        {released ? (
+          <button
+            onClick={onUndo}
+            disabled={busy}
+            className="rounded-lg border border-[#A7F3D0] bg-white px-3 py-1.5 text-xs text-[#047857] btn-press disabled:opacity-50"
+          >
+            {t("duplicate.undo")}
+          </button>
+        ) : (
+          <button
+            onClick={onRelease}
+            disabled={busy}
+            className="rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white btn-press disabled:opacity-50"
+          >
+            {busy ? t("duplicate.releasing") : t("duplicate.release")}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
