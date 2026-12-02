@@ -179,6 +179,48 @@ describe("POST /records/batch", () => {
     expect(res.status).toBe(400);
     expect(prepared.some((p) => p.sql.includes("INSERT INTO invoice_records"))).toBe(false);
   });
+
+  it("支出批次入账后补跑送货勾稽", async () => {
+    const { app, env, prepared } = makeApp();
+
+    const res = await app.request(
+      "/api/records/batch",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project_id: PROJECT_ID,
+          direction: "out",
+          lines: [{ description: "Eggs", amount: 60 }],
+        }),
+      },
+      env
+    );
+
+    expect(res.status).toBe(201);
+    expect(prepared.some((p) => p.sql.includes("SELECT DISTINCT note_id"))).toBe(true);
+  });
+
+  it("收入批次不触发送货勾稽", async () => {
+    const { app, env, prepared } = makeApp();
+
+    const res = await app.request(
+      "/api/records/batch",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project_id: PROJECT_ID,
+          direction: "income",
+          lines: [{ description: "Sales", amount: 100 }],
+        }),
+      },
+      env
+    );
+
+    expect(res.status).toBe(201);
+    expect(prepared.some((p) => p.sql.includes("SELECT DISTINCT note_id"))).toBe(false);
+  });
 });
 
 const RECORD_ID = "22222222-2222-4222-8222-222222222222";

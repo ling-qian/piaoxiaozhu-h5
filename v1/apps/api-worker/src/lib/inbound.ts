@@ -21,6 +21,7 @@ import { cosPresignGet, cosPresignPut, cosPublicUrl } from "./cos";
 import { checkInvoice, deriveVerdict } from "./invoice-check";
 import { findCreditOriginal, normalizeRedAmount } from "./credit";
 import { flipLineSigns, insertRecordLines } from "./invoice-lines";
+import { rematchAfterInvoice } from "./delivery-notes";
 import { invoiceFingerprint } from "./invoice-identity";
 import { buildDedupeKey, detectInvoiceStatus, findDuplicateRecord } from "./receipt-dedupe";
 import {
@@ -317,6 +318,8 @@ async function saveRecognized(
     } catch (e) {
       console.warn("[inbound] 行项目写入失败，抬头记录保留:", e);
     }
+    // 新发票行入账后补跑一次勾稽；失败只记日志，不影响入库
+    await rematchAfterInvoice(env.DB, user.id, projectId);
   }
 
   if (file) {

@@ -11,6 +11,7 @@ import { badRequest, isUuid, notFound, paymentRequired } from "../lib/http";
 import { findCreditOriginal, loadCreditDetail, loadRedDetail, normalizeRedAmount, refreshCreditExpectation } from "../lib/credit";
 import { checkInvoice, deriveVerdict } from "../lib/invoice-check";
 import { normalizeBatchLines } from "../lib/bill-lines";
+import { rematchAfterInvoice } from "../lib/delivery-notes";
 import { COST_INVOICE_OCR, consumePoints } from "../lib/points";
 import { invoiceFingerprint } from "../lib/invoice-identity";
 import { loadRecordLines, summarizeLineCheck } from "../lib/invoice-lines";
@@ -503,7 +504,13 @@ router.post("/records/batch", async (c) => {
     );
   }
 
-  if (statements.length > 0) await c.env.DB.batch(statements);
+  if (statements.length > 0) {
+    await c.env.DB.batch(statements);
+    // 新发票行入账后补跑一次勾稽；收入批次不参与送货匹配
+    if (direction === "out") {
+      await rematchAfterInvoice(c.env.DB, u.id, projectId);
+    }
+  }
 
   return c.json(
     {

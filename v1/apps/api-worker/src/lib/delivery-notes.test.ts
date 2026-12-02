@@ -8,7 +8,7 @@
  *   4. 退货只能关联红票，送货/补送只能关联普通票，且必须同项目。
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   MAX_DELIVERY_LINES,
@@ -18,6 +18,7 @@ import {
   normalizeDeliveryLine,
   normalizeDeliveryLines,
   normalizeItemName,
+  rematchAfterInvoice,
   type DeliveryLineDraft,
   type InvoiceLineCandidate,
 } from "./delivery-notes";
@@ -228,6 +229,22 @@ describe("createDeliveryNote", () => {
     expect(prepared[1]!.sql).toContain("INSERT INTO delivery_note_lines");
     expect(prepared[1]!.args.slice(4, 6)).toEqual([1, "Tomato"]);
     expect(prepared[2]!.args.slice(4, 6)).toEqual([2, "Potato"]);
+  });
+});
+
+describe("rematchAfterInvoice", () => {
+  it("数据库异常时返回 0，不把错误抛给入账流程", async () => {
+    const db = {
+      prepare() {
+        throw new Error("db down");
+      },
+    } as unknown as D1Database;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await expect(rematchAfterInvoice(db, "user-1", "project-1")).resolves.toBe(0);
+    expect(warn).toHaveBeenCalled();
+
+    warn.mockRestore();
   });
 });
 

@@ -341,6 +341,25 @@ export async function rematchProject(
   return total;
 }
 
+/**
+ * 新发票入账后补跑一次匹配。
+ *
+ * 只处理仍为 unmatched 的送货/退货/补送行，已匹配的不动；
+ * 勾稽只是提示，失败只记日志，不能拖垮入账。
+ */
+export async function rematchAfterInvoice(
+  db: D1Database,
+  userId: string,
+  projectId: string
+): Promise<number> {
+  try {
+    return await rematchProject(db, userId, projectId);
+  } catch (e) {
+    console.warn("[delivery-notes] 新发票入账后自动匹配失败:", e);
+    return 0;
+  }
+}
+
 /** 手工关联：校验归属、项目与单据类型（退货只能关联红票） */
 export async function linkDeliveryLine(
   db: D1Database,
