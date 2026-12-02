@@ -12,6 +12,11 @@ import { formatAmount } from "@/lib/utils";
 import { CATEGORIES, categoryLabel } from "@/lib/constants";
 import { deleteRecord, getRecords } from "@/lib/actions/record-actions";
 import { deleteProject, updateProjectCurrency } from "@/lib/actions/project-actions";
+import {
+  createIntakeLink,
+  revokeIntakeLink,
+  type IntakeSummaryView,
+} from "@/lib/actions/intake-actions";
 import type {
   Finding,
   ProjectFindings,
@@ -48,6 +53,7 @@ export default function ProjectDetailClient({
   findings,
   outstanding,
   priceRadar,
+  intakeSummary,
 }: {
   projectId: string;
   /** 项目记账币种，金额显示按它走 */
@@ -61,6 +67,8 @@ export default function ProjectDetailClient({
   outstanding: OutstandingInvoices | null;
   /** 最近一次进价对比上一次，取不到时为 null，卡片改为空态提示 */
   priceRadar: PriceRadar | null;
+  /** 本月收票回执与客户进度链接，取不到时为 null，整张卡不显示 */
+  intakeSummary: IntakeSummaryView | null;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -238,6 +246,10 @@ export default function ProjectDetailClient({
 
         {/* 右栏：记录列表与筛选 */}
         <div className="space-y-4 lg:col-span-2">
+        {/* 收票回执：本月收到几份、识别结果如何，以及客户免登录补票链接 */}
+        {intakeSummary && (
+          <IntakeReceiptCard summary={intakeSummary} projectId={projectId} t={t} />
+        )}
         {/* 本月发现：异常从交付包里提出来，每次打开项目都能看见 */}
         {findings && (
           <FindingsCard
@@ -253,6 +265,7 @@ export default function ProjectDetailClient({
             data={outstanding}
             projectName={stats.projectName}
             projectId={projectId}
+            clientPath={intakeSummary?.link ? `/i/${intakeSummary.link.token}` : null}
             currency={currencyCode}
             t={t}
           />
@@ -483,6 +496,149 @@ function ActionButtons({ projectId, onAddIncome, t }: { projectId: string; onAdd
   );
 }
 
+/**
+ * 收票回执：本月收到几份、每份处理到哪一步。
+ *
+ * 客户链接只展示项目名、收到/待补计数与文件名，不含金额与原图；
+ * 重新生成会撤销旧链接，所以只在用户明确点击时调用。
+ */
+function IntakeReceiptCard({
+  summary,
+  projectId,
+  t,
+}: {
+  summary: IntakeSummaryView;
+  projectId: string;
+  t: (key: string) => string;
+}) {
+  const { showToast } = useToast();
+  const [link, setLink] = useState(summary.link);
+  const [busy, setBusy] = useState(false);
+
+  const statusKey: { [key: string]: string } = {
+    received: "intake.status.received",
+    recognized: "intake.status.recognized",
+    needs_review: "intake.status.needsReview",
+    failed: "intake.status.failed",
+    skipped: "intake.status.skipped",
+  };
+  const statusColor: { [key: string]: string } = {
+    received: "bg-[#EFF6FF] text-[#1D4ED8]",
+    recognized: "bg-[#ECFDF5] text-[#047857]",
+    needs_review: "bg-[#FFFBEB] text-[#B45309]",
+    failed: "bg-[#FEF2F2] text-[#B91C1C]",
+    skipped: "bg-[#F1F5F9] text-[#64748B]",
+  };
+  const channelKey: { [key: string]: string } = {
+    email: "intake.channel.email",
+    upload: "intake.channel.upload",
+    link: "intake.channel.link",
+  };
+
+  async function handleCopy() {
+    let current = link;
+    if (!current) {
+      setBusy(true);
+      current = await createIntakeLink(projectId);
+      setBusy(false);
+      if (!current) {
+        showToast(t("intake.linkFailed"), "error");
+        return;
+      }
+      setLink(current);
+    }
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    try {
+      await navigator.clipboard.writeText(`${origin}/i/${current.token}`);
+      showToast(t("intake.linkCopied"), "success");
+    } catch {
+      showToast(t("pack.copyFailed"), "error");
+    }
+  }
+
+  async function handleRegenerate() {
+    setBusy(true);
+    const next = await createIntakeLink(projectId, true);
+    setBusy(false);
+    if (!next) {
+      showToast(t("intake.linkFailed"), "error");
+      return;
+    }
+    setLink(next);
+    showToast(t("intake.linkCreated"), "success");
+  }
+
+  return (
+    <div className="bg-white rounded-md p-4 shadow-card">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-[#0F172A]">{t("intake.cardTitle")}</h3>
+          <p className="text-xs text-[#64748B] mt-1">
+            {t("intake.cardSubtitle").replace("{n}", String(summary.total))}
+          </p>
+          {summary.total > 0 && (
+            <p className="text-[11px] text-[#94A3B8] mt-0.5">
+              {t("intake.cardStats")
+                .replace("{ok}", String(summary.counts.recognized))
+                .replace("{review}", String(summary.counts.needs_review + summary.counts.received))
+                .replace("{failed}", String(summary.counts.failed))}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <button onClick={handleCopy} disabled={busy} className="text-xs text-brand btn-press disabled:opacity-50">
+            {t("intake.copyLink")}
+          </button>
+          {link && (
+            <button
+              onClick={handleRegenerate}
+              disabled={busy}
+              className="text-[11px] text-[#94A3B8] btn-press disabled:opacity-50"
+            >
+              {t("intake.regenerate")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {!link && (
+        <p className="mt-2 text-[11px] text-[#94A3B8] leading-relaxed">{t("intake.noLink")}</p>
+      )}
+
+      {summary.recent.length > 0 ? (
+        <ul className="mt-3 space-y-2">
+          {summary.recent.slice(0, 5).map((r) => (
+            <li key={r.id} className="flex items-center gap-2 text-xs">
+              <span
+                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                  statusColor[r.status] ?? statusColor.skipped
+                }`}
+              >
+                {t(statusKey[r.status] ?? "intake.status.received")}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[#475569]">
+                {r.originalName || t("intake.unnamed")}
+              </span>
+              <span className="shrink-0 text-[10px] text-[#94A3B8]">
+                {channelKey[r.channel] ? t(channelKey[r.channel]) : r.channel} ·{" "}
+                {r.createdAt.slice(5, 16).replace("T", " ")}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-xs text-[#64748B]">{t("intake.noRecent")}</p>
+      )}
+
+      {link && (
+        <p className="mt-2.5 text-[10px] text-[#94A3B8]">
+          {t("intake.expires").replace("{date}", link.expiresAt.slice(0, 10))}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** 本月发现：把交付包里的异常清单提到项目页，每月的重复、缺票、金额异常都在这里 */
 function FindingsCard({
   findings,
@@ -582,12 +738,15 @@ function OutstandingCard({
   data,
   projectName,
   projectId,
+  clientPath,
   currency,
   t,
 }: {
   data: OutstandingInvoices;
   projectName: string;
   projectId: string;
+  /** 客户免登录链接路径；有链接时优先发它，客户能直接看到还缺哪几笔 */
+  clientPath: string | null;
   currency: string;
   t: (key: string) => string;
 }) {
@@ -600,7 +759,7 @@ function OutstandingCard({
 
   async function handleCopy() {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const link = `${origin}/upload?project=${projectId}`;
+    const link = clientPath ? `${origin}${clientPath}` : `${origin}/upload?project=${projectId}`;
     const lines = [
       t("outstanding.copyTitle")
         .replace("{name}", projectName)
@@ -861,6 +1020,20 @@ function EmptyRecords({ t }: { t: (key: string) => string }) {
   );
 }
 
+/** 重复标记的 tooltip：首次记录在哪个项目、何时、为什么判重 */
+function duplicateTitle(r: Record, t: (key: string) => string): string | undefined {
+  if (!r.isDuplicate) return undefined;
+  const reason =
+    r.duplicateMatch === "legacy_fingerprint"
+      ? t("record.duplicateReason.legacy_fingerprint")
+      : t("record.duplicateReason.dedupe_key");
+  const source = t("record.duplicateSource")
+    .replace("{project}", r.duplicateProjectName || "-")
+    .replace("{date}", r.duplicateCreatedAt?.slice(0, 10) || "-")
+    .replace("{reason}", reason);
+  return t("record.duplicateHint").replace("{source}", source);
+}
+
 /** 桌面端记录表格：一屏能看十几条，比放大的手机卡片更合适 */
 function RecordTable({
   records,
@@ -908,8 +1081,18 @@ function RecordTable({
                   className="group cursor-pointer border-b border-[#F1F5F9] transition-colors last:border-0 hover:bg-[#F8FAFC]"
                 >
                   <td className="whitespace-nowrap px-5 py-3 text-[#475569]">{r.invoiceDate || "-"}</td>
-                  <td className="max-w-[280px] truncate px-5 py-3 font-medium text-[#0F172A]">
-                    {r.merchantName || "-"}
+                  <td className="max-w-[280px] px-5 py-3 font-medium text-[#0F172A]">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate">{r.merchantName || "-"}</span>
+                      {r.isDuplicate && (
+                        <span
+                          title={duplicateTitle(r, t)}
+                          className="shrink-0 rounded bg-[#FEF2F2] px-1.5 py-0.5 text-[10px] font-medium text-[#B91C1C]"
+                        >
+                          {t("record.duplicateBadge")}
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-5 py-3">
                     <span className="inline-flex items-center gap-1.5 text-xs text-[#475569]">
@@ -1044,7 +1227,12 @@ function RecordList({
                 className="flex-1 min-w-0"
                 onClick={() => { if (!isOpen) router.push(`/result?recordId=${r.id}&project=${projectId}`); }}
               >
-                <RecordCard {...r} currency={currency} />
+                <RecordCard
+                  {...r}
+                  currency={currency}
+                  duplicateLabel={r.isDuplicate ? t("record.duplicateBadge") : undefined}
+                  duplicateTitle={duplicateTitle(r, t)}
+                />
               </div>
               <button
                 onClick={(e) => {

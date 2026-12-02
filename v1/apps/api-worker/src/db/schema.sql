@@ -132,7 +132,18 @@ CREATE TABLE IF NOT EXISTS invoice_records (
   verify_checked_at     TEXT,
   -- 供应商对账单拆出来的行号，从 1 开始；单张小票恒为 1。
   -- 线上库是后加的列，迁移脚本见 db/migrations/2026-11-01-line-no.sql
-  line_no               INTEGER NOT NULL DEFAULT 1
+  line_no               INTEGER NOT NULL DEFAULT 1,
+  -- 查重业务键：v1|发票号|开票日期|价税合计（分）；三字段不齐时为 NULL。
+  -- 线上库是后加的列，迁移脚本见 db/migrations/2026-12-01-dedupe.sql
+  dedupe_key            TEXT,
+  -- normal / red；红冲票不参与重复检测。
+  invoice_status        TEXT NOT NULL DEFAULT 'normal',
+  -- 红冲票关联的原蓝票。
+  related_record_id     TEXT,
+  -- 命中重复时的匹配方式：dedupe_key / legacy_fingerprint。
+  duplicate_match       TEXT,
+  -- 该行是否跑过查重回填；没票号/日期/金额的行 key 恒为 NULL，靠它避免反复扫描。
+  dedupe_checked_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_invoice_records_project_id ON invoice_records(project_id);
 CREATE INDEX IF NOT EXISTS ix_invoice_records_user_id    ON invoice_records(user_id);
@@ -141,6 +152,9 @@ CREATE INDEX IF NOT EXISTS ix_invoice_records_file_id    ON invoice_records(file
 CREATE INDEX IF NOT EXISTS ix_invoice_records_file_line  ON invoice_records(file_id, line_no);
 CREATE INDEX IF NOT EXISTS ix_invoice_records_invoice_no ON invoice_records(invoice_no);
 CREATE INDEX IF NOT EXISTS ix_invoice_records_fingerprint ON invoice_records(invoice_fingerprint);
+-- 查重按用户 + 三字段业务键，跨项目/跨客户在同一账号内生效
+CREATE INDEX IF NOT EXISTS ix_invoice_records_user_dedupe
+  ON invoice_records(user_id, dedupe_key);
 -- 报表与筛选最常用的组合（项目 + 方向 + 日期），避免全表扫
 CREATE INDEX IF NOT EXISTS ix_invoice_records_report
   ON invoice_records(project_id, direction, invoice_date);
@@ -150,6 +164,54 @@ CREATE INDEX IF NOT EXISTS ix_invoice_records_project_merchant
 -- 价格雷达按「项目 + 商品 + 日期」找最近两次进价
 CREATE INDEX IF NOT EXISTS ix_invoice_records_project_item
   ON invoice_records(project_id, direction, item_name, invoice_date);
+
+-- ---------------------------------------------------------------- 收票回执
+--
+-- 每次收票（邮件附件/网页上传/客户链接）一行。与 invoice_files 分开：
+-- 后者只在文件真正落到对象存储时存在，而失败尝试、邮件元数据也要留痕。
+CREATE TABLE IF NOT EXISTS intake_receipts (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL,
+  project_id    TEXT NOT NULL,
+  link_id       TEXT,
+  channel       TEXT NOT NULL,
+  status        TEXT NOT NULL,
+  file_id       TEXT,
+  record_id     TEXT,
+  original_name TEXT,
+  content_kind  TEXT,
+  file_hash     TEXT,
+  message_id    TEXT,
+  from_addr     TEXT,
+  subject       TEXT,
+  error_code    TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_intake_receipts_project_time
+  ON intake_receipts(project_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_intake_receipts_user_time
+  ON intake_receipts(user_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_intake_receipts_hash
+  ON intake_receipts(file_hash);
+CREATE INDEX IF NOT EXISTS ix_intake_receipts_link_time
+  ON intake_receipts(link_id, created_at);
+
+-- 客户免登录进度链接。与 report_snapshots.share_token 分开：
+-- 交付包是月结快照，这里是实时收票进度，生命周期与权限不同。
+CREATE TABLE IF NOT EXISTS intake_links (
+  id           TEXT PRIMARY KEY,
+  token        TEXT NOT NULL UNIQUE,
+  user_id      TEXT NOT NULL,
+  project_id   TEXT NOT NULL,
+  label        TEXT,
+  expires_at   TEXT NOT NULL,
+  revoked_at   TEXT,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_intake_links_project ON intake_links(project_id);
+CREATE INDEX IF NOT EXISTS ix_intake_links_token ON intake_links(token);
 
 -- ---------------------------------------------------------------- 积分
 CREATE TABLE IF NOT EXISTS quota_logs (

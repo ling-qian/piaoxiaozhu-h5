@@ -12,6 +12,7 @@ import { checkInvoice, deriveVerdict } from "../lib/invoice-check";
 import { normalizeBatchLines } from "../lib/bill-lines";
 import { COST_INVOICE_OCR, consumePoints } from "../lib/points";
 import { invoiceFingerprint } from "../lib/invoice-identity";
+import { buildDedupeKey, detectInvoiceStatus, findDuplicateRecord } from "../lib/receipt-dedupe";
 import { nowIso } from "../lib/time";
 
 const router = new Hono<{ Bindings: Env; Variables: { user: UserRow } }>();
@@ -66,6 +67,13 @@ function toPayload(r: InvoiceRecordRow) {
     verify_checked_at: r.verify_checked_at,
     // 旧数据加列时默认 1，所以这里兜底成 1 而不是 null
     line_no: r.line_no ?? 1,
+    dedupe_key: r.dedupe_key ?? null,
+    invoice_status: r.invoice_status ?? "normal",
+    related_record_id: r.related_record_id ?? null,
+    duplicate_match: r.duplicate_match ?? null,
+    // 列表/详情 JOIN 出来的首次重复来源；单条查询没有时为空
+    duplicate_project_name: r.duplicate_project_name ?? null,
+    duplicate_created_at: r.duplicate_created_at ?? null,
   };
 }
 
@@ -124,8 +132,11 @@ router.get("/projects/:projectId/records", async (c) => {
     .first<{ n: number }>();
 
   const { results } = await c.env.DB.prepare(
-    `SELECT * FROM invoice_records ${whereSql}
-     ORDER BY COALESCE(invoice_date, substr(created_at, 1, 10)) DESC, created_at DESC
+    `SELECT r.*, dp.name AS duplicate_project_name, d.created_at AS duplicate_created_at
+     FROM (SELECT * FROM invoice_records ${whereSql}) r
+     LEFT JOIN invoice_records d ON d.id = r.duplicate_of
+     LEFT JOIN projects dp ON dp.id = d.project_id
+     ORDER BY COALESCE(r.invoice_date, substr(r.created_at, 1, 10)) DESC, r.created_at DESC
      LIMIT ? OFFSET ?`
   )
     .bind(...args, size, offset)
@@ -177,6 +188,7 @@ router.post("/records", async (c) => {
 
   const id = crypto.randomUUID();
   const ts = nowIso();
+  const invoiceStatus = detectInvoiceStatus(body?.raw_text ?? null);
   const cents = amount === null ? null : Math.round(amount * 100);
 
   // 指纹：与旧后端同一算法，否则历史记录查重会失效
@@ -189,15 +201,32 @@ router.post("/records", async (c) => {
     totalAmountCents: cents,
   });
 
-  // 查重：同一用户下指纹相同即视为重复（只在同用户内比，避免跨用户误判）
+  // 三字段业务键：号码 + 开票日期 + 价税合计；任一缺失为 null，回退旧指纹
+  const dedupeKey = buildDedupeKey({
+    invoiceNo: body?.invoice_no ?? null,
+    invoiceDate: body?.invoice_date ?? null,
+    amountCents: cents,
+  });
+
+  // 查重：同一用户内生效，因此跨项目/跨客户也能发现；红冲票不参与
   let duplicateOf: string | null = null;
-  if (fp) {
-    const dup = await c.env.DB.prepare(
-      "SELECT id FROM invoice_records WHERE user_id = ? AND invoice_fingerprint = ? LIMIT 1"
-    )
-      .bind(u.id, fp[0])
-      .first<{ id: string }>();
+  let duplicateMatch: string | null = null;
+  let relatedRecordId: string | null = null;
+  if (invoiceStatus === "red") {
+    const original = await findDuplicateRecord(c.env.DB, u.id, {
+      dedupeKey,
+      fingerprint: fp?.[0] ?? null,
+      excludeId: id,
+    });
+    relatedRecordId = original?.id ?? null;
+  } else {
+    const dup = await findDuplicateRecord(c.env.DB, u.id, {
+      dedupeKey,
+      fingerprint: fp?.[0] ?? null,
+      excludeId: id,
+    });
     duplicateOf = dup?.id ?? null;
+    duplicateMatch = dup?.match ?? null;
   }
 
   // 票面自检
@@ -221,8 +250,11 @@ router.post("/records", async (c) => {
        category_code, category_l1, category_l2, confidence, raw_text, reason,
        is_manual_corrected, created_at, updated_at,
        invoice_fingerprint, fingerprint_strength, duplicate_of,
-       verify_status, verify_detail, verify_checked_at
+       verify_status, verify_detail, verify_checked_at,
+       dedupe_key, invoice_status, related_record_id,
+       duplicate_match, dedupe_checked_at
      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?,
+               ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?, ?, ?)`
   )
     .bind(
@@ -251,11 +283,22 @@ router.post("/records", async (c) => {
       duplicateOf,
       verdict,
       JSON.stringify({ checks }),
+      ts,
+      dedupeKey,
+      invoiceStatus,
+      relatedRecordId,
+      duplicateMatch,
       ts
     )
     .run();
 
-  const created = await c.env.DB.prepare("SELECT * FROM invoice_records WHERE id = ?")
+  const created = await c.env.DB.prepare(
+    `SELECT r.*, dp.name AS duplicate_project_name, d.created_at AS duplicate_created_at
+     FROM invoice_records r
+     LEFT JOIN invoice_records d ON d.id = r.duplicate_of
+     LEFT JOIN projects dp ON dp.id = d.project_id
+     WHERE r.id = ?`
+  )
     .bind(id)
     .first<InvoiceRecordRow>();
   if (!created) throw notFound("Record not found");
@@ -455,6 +498,7 @@ router.patch("/records/:id", async (c) => {
   if (!existing) throw notFound("Record not found");
 
   const body = await c.req.json<any>().catch(() => ({}));
+
   const fields: Array<[string, unknown]> = [
     ["direction", body?.direction],
     ["merchant_name", body?.merchant_name],
@@ -498,25 +542,77 @@ router.patch("/records/:id", async (c) => {
     .bind(...args, id)
     .run();
 
-  // 金额/号码变了必须重算指纹：否则改过的记录带着旧指纹，
-  // 之后同一张票再传进来，查重就会失效（改过的金额永远发现不了重复）。
-  if (body?.amount !== undefined || body?.invoice_no !== undefined) {
-    const fp = await invoiceFingerprint({
-      invoiceType: null,
-      invoiceCode: body?.invoice_code ?? existing.invoice_code,
-      invoiceNo: body?.invoice_no ?? existing.invoice_no,
-      sellerTaxNo: body?.tax_no ?? existing.tax_no,
-      invoiceDate: body?.invoice_date ?? existing.invoice_date,
-      totalAmountCents: existing.amount === null ? null : Math.round(existing.amount * 100),
-    });
-    await c.env.DB.prepare(
-      "UPDATE invoice_records SET invoice_fingerprint = ?, fingerprint_strength = ?, duplicate_of = NULL WHERE id = ?"
-    )
-      .bind(fp?.[0] ?? null, fp?.[1] ?? null, id)
-      .run();
+  // 任何修改后都重算：字段之间存在联动（金额→指纹/查重键，raw_text→红冲状态），
+  // 只在 amount/invoice_no 变化时重算会留下「改了日期但查重没更新」的漏洞。
+  const mergedInvoiceCode = body?.invoice_code !== undefined ? body.invoice_code : existing.invoice_code;
+  const mergedInvoiceNo = body?.invoice_no !== undefined ? body.invoice_no : existing.invoice_no;
+  const mergedTaxNo = body?.tax_no !== undefined ? body.tax_no : existing.tax_no;
+  const mergedInvoiceDate = body?.invoice_date !== undefined ? body.invoice_date : existing.invoice_date;
+  const mergedAmount = body?.amount !== undefined
+    ? (body.amount === null ? null : Number(body.amount))
+    : existing.amount;
+  const mergedRawText = body?.raw_text !== undefined ? body.raw_text : existing.raw_text;
+  const cents = mergedAmount === null || mergedAmount === undefined
+    ? null
+    : Math.round(Number(mergedAmount) * 100);
+
+  const fp = await invoiceFingerprint({
+    invoiceType: null,
+    invoiceCode: mergedInvoiceCode,
+    invoiceNo: mergedInvoiceNo,
+    sellerTaxNo: mergedTaxNo,
+    invoiceDate: mergedInvoiceDate,
+    totalAmountCents: cents,
+  });
+  const dedupeKey = buildDedupeKey({
+    invoiceNo: mergedInvoiceNo,
+    invoiceDate: mergedInvoiceDate,
+    amountCents: cents,
+  });
+  const invoiceStatus = detectInvoiceStatus(mergedRawText);
+
+  let duplicateOf: string | null = null;
+  let duplicateMatch: string | null = null;
+  let relatedRecordId: string | null = null;
+  const dup = await findDuplicateRecord(c.env.DB, u.id, {
+    dedupeKey,
+    fingerprint: fp?.[0] ?? null,
+    excludeId: id,
+  });
+  if (invoiceStatus === "red") {
+    relatedRecordId = dup?.id ?? null;
+  } else {
+    duplicateOf = dup?.id ?? null;
+    duplicateMatch = dup?.match ?? null;
   }
 
-  const fresh = await c.env.DB.prepare("SELECT * FROM invoice_records WHERE id = ?")
+  await c.env.DB.prepare(
+    `UPDATE invoice_records
+     SET invoice_fingerprint = ?, fingerprint_strength = ?, dedupe_key = ?,
+         invoice_status = ?, related_record_id = ?,
+         duplicate_of = ?, duplicate_match = ?, dedupe_checked_at = ?
+     WHERE id = ?`
+  )
+    .bind(
+      fp?.[0] ?? null,
+      fp?.[1] ?? null,
+      dedupeKey,
+      invoiceStatus,
+      relatedRecordId,
+      duplicateOf,
+      duplicateMatch,
+      nowIso(),
+      id
+    )
+    .run();
+
+  const fresh = await c.env.DB.prepare(
+    `SELECT r.*, dp.name AS duplicate_project_name, d.created_at AS duplicate_created_at
+     FROM invoice_records r
+     LEFT JOIN invoice_records d ON d.id = r.duplicate_of
+     LEFT JOIN projects dp ON dp.id = d.project_id
+     WHERE r.id = ?`
+  )
     .bind(id)
     .first<InvoiceRecordRow>();
   if (!fresh) throw notFound("Record not found");
@@ -527,7 +623,13 @@ router.get("/records/:id", async (c) => {
   const u = c.get("user");
   const id = c.req.param("id");
   if (!isUuid(id)) throw notFound("Record not found");
-  const row = await c.env.DB.prepare("SELECT * FROM invoice_records WHERE id = ? AND user_id = ?")
+  const row = await c.env.DB.prepare(
+    `SELECT r.*, dp.name AS duplicate_project_name, d.created_at AS duplicate_created_at
+     FROM invoice_records r
+     LEFT JOIN invoice_records d ON d.id = r.duplicate_of
+     LEFT JOIN projects dp ON dp.id = d.project_id
+     WHERE r.id = ? AND r.user_id = ?`
+  )
     .bind(id, u.id)
     .first<InvoiceRecordRow>();
   if (!row) throw notFound("Record not found");

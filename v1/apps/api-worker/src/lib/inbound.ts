@@ -20,6 +20,14 @@ import type { UserRow } from "../db/types";
 import { cosPresignGet, cosPresignPut, cosPublicUrl } from "./cos";
 import { checkInvoice, deriveVerdict } from "./invoice-check";
 import { invoiceFingerprint } from "./invoice-identity";
+import { buildDedupeKey, detectInvoiceStatus, findDuplicateRecord } from "./receipt-dedupe";
+import {
+  findFileByHash,
+  finishIntake,
+  intakeStatusOf,
+  recordIntake,
+  sha256Hex,
+} from "./intake";
 import type { Locale } from "./locale";
 import type { OcrResult } from "./ocr";
 import { recognize } from "./ocr";
@@ -46,6 +54,8 @@ export type IngestStatus = "created" | "skipped" | "failed" | "needs_review";
 export interface IngestResult {
   status: IngestStatus;
   recordId?: string;
+  /** 落盘后的文件 id；失败/待确认也可能有，用于回执与待确认列表 */
+  fileId?: string;
   /** 失败原因码，只写日志与接口，不直接展示 */
   reason?: string;
 }
@@ -96,7 +106,9 @@ async function storeFile(
   bytes: ArrayBuffer,
   ext: string,
   kind: AttachmentKind,
-  ocrStatus: "pending" | "failed" = "pending"
+  ocrStatus: "pending" | "failed" = "pending",
+  source: "email" | "link" = "email",
+  fileHash: string | null = null
 ): Promise<{ id: string; key: string; viewUrl: string } | null> {
   const { COS_BUCKET_NAME, COS_REGION, COS_SECRET_ID, COS_SECRET_KEY } = env;
   if (!COS_BUCKET_NAME || !COS_REGION || !COS_SECRET_ID || !COS_SECRET_KEY) return null;
@@ -121,7 +133,7 @@ async function storeFile(
   await env.DB.prepare(
     `INSERT INTO invoice_files
        (id, project_id, user_id, file_url, file_key, source, ocr_status, parse_status, created_at, file_hash, content_kind)
-     VALUES (?, ?, ?, ?, ?, 'email', ?, ?, ?, NULL, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
@@ -129,9 +141,11 @@ async function storeFile(
       user.id,
       cosPublicUrl(COS_BUCKET_NAME, COS_REGION, key),
       key,
+      source,
       ocrStatus,
       ocrStatus === "failed" ? "failed" : "pending",
       nowIso(),
+      fileHash,
       kind
     )
     .run();
@@ -147,7 +161,9 @@ async function saveRecognized(
   bytes: ArrayBuffer,
   ext: string,
   kind: AttachmentKind,
-  data: OcrResult
+  data: OcrResult,
+  source: "email" | "link" = "email",
+  fileHash: string | null = null
 ): Promise<IngestResult> {
   const charged = await consumePoints(
     env.DB,
@@ -162,11 +178,12 @@ async function saveRecognized(
     return { status: "skipped", reason: "no_points" };
   }
 
-  const file = await storeFile(env, user, projectId, bytes, ext, kind);
+  const file = await storeFile(env, user, projectId, bytes, ext, kind, "pending", source, fileHash);
 
   const id = crypto.randomUUID();
   const ts = nowIso();
   const cents = data.amount === null ? null : Math.round(data.amount * 100);
+  const invoiceStatus = detectInvoiceStatus(data.rawText);
 
   const fp = await invoiceFingerprint({
     invoiceType: null,
@@ -176,15 +193,25 @@ async function saveRecognized(
     invoiceDate: data.invoiceDate,
     totalAmountCents: cents,
   });
+  const dedupeKey = buildDedupeKey({
+    invoiceNo: data.invoiceNo,
+    invoiceDate: data.invoiceDate,
+    amountCents: cents,
+  });
 
   let duplicateOf: string | null = null;
-  if (fp) {
-    const dup = await env.DB.prepare(
-      "SELECT id FROM invoice_records WHERE user_id = ? AND invoice_fingerprint = ? LIMIT 1"
-    )
-      .bind(user.id, fp[0])
-      .first<{ id: string }>();
+  let duplicateMatch: string | null = null;
+  let relatedRecordId: string | null = null;
+  const dup = await findDuplicateRecord(env.DB, user.id, {
+    dedupeKey,
+    fingerprint: fp?.[0] ?? null,
+    excludeId: id,
+  });
+  if (invoiceStatus === "red") {
+    relatedRecordId = dup?.id ?? null;
+  } else {
     duplicateOf = dup?.id ?? null;
+    duplicateMatch = dup?.match ?? null;
   }
 
   const checks = checkInvoice({
@@ -206,8 +233,11 @@ async function saveRecognized(
        category_code, category_l1, category_l2, confidence, raw_text, reason,
        is_manual_corrected, created_at, updated_at,
        invoice_fingerprint, fingerprint_strength, duplicate_of,
-       verify_status, verify_detail, verify_checked_at
-     ) VALUES (?, ?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`
+       verify_status, verify_detail, verify_checked_at,
+       dedupe_key, invoice_status, related_record_id,
+       duplicate_match, dedupe_checked_at
+     ) VALUES (?, ?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
@@ -234,6 +264,11 @@ async function saveRecognized(
       duplicateOf,
       verdict,
       JSON.stringify({ checks }),
+      ts,
+      dedupeKey,
+      invoiceStatus,
+      relatedRecordId,
+      duplicateMatch,
       ts
     )
     .run();
@@ -246,7 +281,7 @@ async function saveRecognized(
       .run();
   }
 
-  return { status: "created", recordId: id };
+  return { status: "created", recordId: id, fileId: file?.id };
 }
 
 /**
@@ -260,7 +295,8 @@ export async function ingestReceiptImage(
   projectId: string,
   bytes: ArrayBuffer,
   filename: string,
-  contentType: string
+  contentType: string,
+  source: "email" | "link" = "email"
 ): Promise<IngestResult> {
   const ext = extensionOf(filename, contentType);
   if (!ext) {
@@ -272,13 +308,21 @@ export async function ingestReceiptImage(
     return { status: "skipped", reason: "bad_size" };
   }
 
+  // 同一项目已收过这个文件：直接跳过，不 OCR、不扣分。
+  // 客户链接上传最容易重复点按，这一步先把钱省下来。
+  const fileHash = await sha256Hex(bytes);
+  const existing = await findFileByHash(env.DB, user.id, projectId, fileHash);
+  if (existing) {
+    return { status: "skipped", reason: "duplicate_file", fileId: existing.id };
+  }
+
   const res = await recognize(bytes, env, 60_000, localeOf(env));
   if (!res.ok || !res.data) {
     console.error("[inbound] 识别失败:", filename, res.failure, res.message);
     return { status: "failed", reason: res.failure ?? "recognize_failed" };
   }
 
-  return saveRecognized(env, user, projectId, bytes, ext, "image", res.data);
+  return saveRecognized(env, user, projectId, bytes, ext, "image", res.data, source, fileHash);
 }
 
 /**
@@ -294,7 +338,8 @@ export async function ingestReceiptPdf(
   projectId: string,
   bytes: ArrayBuffer,
   filename: string,
-  contentType: string
+  contentType: string,
+  source: "email" | "link" = "email"
 ): Promise<IngestResult> {
   if (!isPdf(filename, contentType)) {
     return { status: "skipped", reason: "not_pdf" };
@@ -304,25 +349,31 @@ export async function ingestReceiptPdf(
     return { status: "skipped", reason: "bad_size" };
   }
 
+  const fileHash = await sha256Hex(bytes);
+  const existing = await findFileByHash(env.DB, user.id, projectId, fileHash);
+  if (existing) {
+    return { status: "skipped", reason: "duplicate_file", fileId: existing.id };
+  }
+
   const extracted = await extractPdfText(bytes);
   if (!extracted.ok) {
     console.warn("[inbound] PDF 提不出文字:", filename, extracted.reason, extracted.message);
-    const file = await storeFile(env, user, projectId, bytes, ".pdf", "pdf", "failed");
+    const file = await storeFile(env, user, projectId, bytes, ".pdf", "pdf", "failed", source, fileHash);
     if (!file) console.warn("[inbound] PDF 未能留档（对象存储不可用）:", filename);
-    return { status: "needs_review", reason: extracted.reason };
+    return { status: "needs_review", reason: extracted.reason, fileId: file?.id };
   }
 
   const res = await recognizeTextViaLLM(extracted.text, env, localeOf(env));
   if (!res.ok || !res.data) {
     console.error("[inbound] PDF 识别失败:", filename, res.failure, res.message);
-    const file = await storeFile(env, user, projectId, bytes, ".pdf", "pdf", "failed");
+    const file = await storeFile(env, user, projectId, bytes, ".pdf", "pdf", "failed", source, fileHash);
     if (!file) console.warn("[inbound] PDF 未能留档（对象存储不可用）:", filename);
-    return { status: "failed", reason: res.failure ?? "recognize_failed" };
+    return { status: "failed", reason: res.failure ?? "recognize_failed", fileId: file?.id };
   }
 
   // 原文由我们写入：模型只负责抽字段，不复述整篇文档
   const data: OcrResult = { ...res.data, rawText: extracted.text.slice(0, 8_000) };
-  return saveRecognized(env, user, projectId, bytes, ".pdf", "pdf", data);
+  return saveRecognized(env, user, projectId, bytes, ".pdf", "pdf", data, source, fileHash);
 }
 
 /** 找用户最近的项目；一个项目都没有就建一个，否则收来的票无处安放 */
@@ -401,12 +452,39 @@ export async function handleReceiptEmail(message: ForwardableEmailMessage, env: 
   const projectId = await resolveProjectId(env, user);
   const limit = Math.min(supported.length, MAX_ATTACHMENTS);
 
+  const messageId = message.headers.get("message-id");
+  const subject = message.headers.get("subject");
+
   for (const { att, kind } of supported.slice(0, limit)) {
     const bytes = toArrayBuffer(att.content);
+    const fileHash = await sha256Hex(bytes);
+
+    // 先记「已收到」，再处理：识别失败也要留下这封信来过的证据
+    const receiptId = await recordIntake(env.DB, {
+      userId: user.id,
+      projectId,
+      channel: "email",
+      status: "received",
+      originalName: att.filename ?? null,
+      contentKind: kind,
+      fileHash,
+      messageId,
+      fromAddr: message.from,
+      subject,
+    });
+
     const result =
       kind === "pdf"
         ? await ingestReceiptPdf(env, user, projectId, bytes, att.filename ?? "", att.mimeType ?? "")
         : await ingestReceiptImage(env, user, projectId, bytes, att.filename ?? "", att.mimeType ?? "");
+
+    await finishIntake(env.DB, receiptId, {
+      status: intakeStatusOf(result.status),
+      fileId: result.fileId,
+      recordId: result.recordId,
+      errorCode: result.reason,
+    });
+
     console.log("[inbound] 附件处理完成:", att.filename, kind, result.status, result.reason ?? "");
   }
 

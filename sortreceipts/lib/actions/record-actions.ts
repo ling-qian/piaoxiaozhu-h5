@@ -56,6 +56,12 @@ interface RecordPayload {
   verify_status: string | null;
   verify_detail: unknown;
   verify_checked_at: string | null;
+  dedupe_key: string | null;
+  invoice_status: string | null;
+  related_record_id: string | null;
+  duplicate_match: string | null;
+  duplicate_project_name: string | null;
+  duplicate_created_at: string | null;
 }
 
 /** 序列化成页面用的 camelCase 形状（旧 serializeRecord 的兼容版） */
@@ -91,6 +97,12 @@ function serializeRecord(r: RecordPayload) {
     isDuplicate: r.is_duplicate,
     verifyStatus: r.verify_status,
     verifyDetail: r.verify_detail,
+    dedupeKey: r.dedupe_key,
+    invoiceStatus: r.invoice_status ?? "normal",
+    relatedRecordId: r.related_record_id,
+    duplicateMatch: r.duplicate_match,
+    duplicateProjectName: r.duplicate_project_name,
+    duplicateCreatedAt: r.duplicate_created_at,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     // 后端记录表没有这些字段；页面不读，占位以保持形状兼容
@@ -158,6 +170,23 @@ interface VisionFields {
   items?: Array<Record<string, unknown>> | null;
 }
 
+/** 网页上传的收票回执：创建/更新失败都不阻断识别，只留日志 */
+async function finishUploadReceipt(
+  id: string,
+  patch: {
+    status: "recognized" | "failed" | "needs_review" | "skipped";
+    file_id?: string | null;
+    record_id?: string | null;
+    error_code?: string | null;
+  }
+) {
+  try {
+    await apiFetch(`/api/receipts/${id}`, { method: "PATCH", body: patch });
+  } catch (e) {
+    console.warn("[upload] 回执更新失败:", e);
+  }
+}
+
 export async function createRecordFromOcr(
   projectId: string,
   rawText: string,
@@ -175,6 +204,26 @@ export async function createRecordFromOcr(
   // 登记失败也不阻断入账——代价是这条记录会被「待补票据」列为缺票。
   let fileId: string | null = null;
 
+  // 网页上传也留回执：OCR 失败/积分不足时，项目页能看到「收到过但没读出来」
+  let receiptId: string | null = null;
+  if (imageFile) {
+    try {
+      const receipt = await apiFetch<{ id: string }>("/api/receipts", {
+        method: "POST",
+        body: {
+          project_id: projectId,
+          original_name: imageFile.name,
+          content_kind:
+            imageFile.type === "application/pdf" || /\.pdf$/i.test(imageFile.name) ? "pdf" : "image",
+        },
+      });
+      receiptId = receipt.id;
+    } catch (e) {
+      console.warn("[upload] 回执创建失败，不影响识别:", e);
+    }
+  }
+
+  try {
   // 优先级：外部视觉模型字段 > 后端 OCR > 本地正则兜底
   let fields: {
     merchantName: string | null;
@@ -260,16 +309,28 @@ export async function createRecordFromOcr(
     raw_text: fields.rawText,
   };
 
-  try {
     const created = await apiFetch<RecordPayload>("/api/records", {
       method: "POST",
       // file_id 让票据记录指向原件；没有它，这张票在「待补票据」里永远算缺票
       body: { project_id: projectId, direction: "out", file_id: fileId, ...final },
     });
+    if (receiptId) {
+      await finishUploadReceipt(receiptId, {
+        status: "recognized",
+        file_id: fileId,
+        record_id: created.id,
+      });
+    }
     revalidatePath(`/project/${projectId}`);
     revalidatePath(`/report/${projectId}`);
     return serializeRecord(created);
   } catch (e) {
+    if (receiptId) {
+      await finishUploadReceipt(receiptId, {
+        status: "failed",
+        error_code: "upload_failed",
+      });
+    }
     if (e instanceof ApiError && e.status === 402) throw new Error(e.message);
     throw e;
   }

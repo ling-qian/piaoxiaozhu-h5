@@ -8,6 +8,7 @@ import {
 } from "@/lib/actions/project-actions";
 import { getPriceRadar } from "@/lib/actions/price-actions";
 import { getRecords } from "@/lib/actions/record-actions";
+import { getIntakeSummary } from "@/lib/actions/intake-actions";
 import ProjectDetailClient from "./project-detail-client";
 
 export default async function ProjectDetailPage({
@@ -27,13 +28,15 @@ export default async function ProjectDetailPage({
 
   // 五个请求互不依赖，一起发，别串成五次往返。
   // 价格雷达与待补票据取不到时按「还没有数据」处理，不让它们拖垮整页
-  const [stats, recordsPage, findings, outstanding, priceRadar] = await Promise.all([
-    getProjectStats(id),
-    getRecords(id),
-    getProjectFindings(id),
-    getOutstandingInvoices(id),
-    getPriceRadar(id).catch(() => null),
-  ]);
+  const [stats, recordsPage, findings, outstanding, priceRadar, intakeSummary] =
+    await Promise.all([
+      getProjectStats(id),
+      getRecords(id),
+      getProjectFindings(id),
+      getOutstandingInvoices(id),
+      getPriceRadar(id).catch(() => null),
+      getIntakeSummary(id).catch(() => null),
+    ]);
 
   return (
     <ProjectDetailClient
@@ -45,6 +48,7 @@ export default async function ProjectDetailPage({
       findings={findings}
       outstanding={outstanding}
       priceRadar={priceRadar}
+      intakeSummary={intakeSummary}
     />
   );
 }

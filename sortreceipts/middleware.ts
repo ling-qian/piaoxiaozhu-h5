@@ -89,6 +89,9 @@ const PUBLIC_PREFIXES = [
   "/api/email/unsubscribe",
   // 月度交付包的只读分享：会计没有账号，凭令牌访问
   "/share/",
+  // 客户收票进度页与上传转发：客户不注册，凭链接令牌访问
+  "/i/",
+  "/api/intake/",
   // 主题子文带 slug，用前缀一次覆盖，新增一篇不必再来改中间件
   "/guide/",
   "/zh/guide/",

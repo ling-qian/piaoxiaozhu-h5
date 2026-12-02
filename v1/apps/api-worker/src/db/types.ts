@@ -75,6 +75,51 @@ export interface InvoiceRecordRow {
   verify_checked_at: string | null;
   /** 对账单里的行号，单张小票恒为 1 */
   line_no: number;
+  /** 三字段查重键：v1|发票号|开票日期|价税合计（分）；不齐时为 NULL */
+  dedupe_key: string | null;
+  /** normal / red；红冲票不参与重复检测 */
+  invoice_status: string;
+  /** 红冲票关联的原蓝票 */
+  related_record_id: string | null;
+  /** 命中重复时的匹配方式：dedupe_key / legacy_fingerprint */
+  duplicate_match: string | null;
+  /** 该行是否跑过查重回填 */
+  dedupe_checked_at: string | null;
+  /** 列表/详情 JOIN 出来的首次重复来源，不是表列 */
+  duplicate_project_name?: string | null;
+  duplicate_created_at?: string | null;
+}
+
+export interface IntakeReceiptRow {
+  id: string;
+  user_id: string;
+  project_id: string;
+  link_id: string | null;
+  channel: string;
+  status: string;
+  file_id: string | null;
+  record_id: string | null;
+  original_name: string | null;
+  content_kind: string | null;
+  file_hash: string | null;
+  message_id: string | null;
+  from_addr: string | null;
+  subject: string | null;
+  error_code: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IntakeLinkRow {
+  id: string;
+  token: string;
+  user_id: string;
+  project_id: string;
+  label: string | null;
+  expires_at: string;
+  revoked_at: string | null;
+  created_at: string;
+  last_used_at: string | null;
 }
 
 export interface QuotaLogRow {

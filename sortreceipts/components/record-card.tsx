@@ -33,6 +33,9 @@ interface RecordCardProps {
   invoiceType?: string | null;
   /** 项目币种；不传时按站点币种显示 */
   currency?: string | null;
+  /** 重复标记；不传则不显示 */
+  duplicateLabel?: string;
+  duplicateTitle?: string;
   onClick?: () => void;
 }
 
@@ -45,6 +48,8 @@ export default function RecordCard({
   invoiceDate,
   invoiceType,
   currency,
+  duplicateLabel,
+  duplicateTitle,
   onClick,
 }: RecordCardProps) {
   return (
@@ -63,6 +68,14 @@ export default function RecordCard({
           {invoiceType && INVOICE_TYPE_SHORT[invoiceType] && (
             <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded font-medium ${INVOICE_TYPE_TAG_COLORS[invoiceType] || "bg-gray-50 text-gray-500"}`}>
               {INVOICE_TYPE_SHORT[invoiceType]}
+            </span>
+          )}
+          {duplicateLabel && (
+            <span
+              title={duplicateTitle}
+              className="shrink-0 text-[10px] px-1.5 py-0.5 rounded font-medium bg-[#FEF2F2] text-[#B91C1C]"
+            >
+              {duplicateLabel}
             </span>
           )}
         </div>
