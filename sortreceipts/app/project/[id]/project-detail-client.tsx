@@ -18,6 +18,8 @@ import {
   type IntakeSummaryView,
 } from "@/lib/actions/intake-actions";
 import type { CreditSummaryView } from "@/lib/actions/credit-actions";
+import type { ReviewQueueView } from "@/lib/actions/review-actions";
+import type { ReconciliationSummaryView } from "@/lib/actions/reconciliation-actions";
 import type {
   Finding,
   ProjectFindings,
@@ -56,6 +58,8 @@ export default function ProjectDetailClient({
   priceRadar,
   intakeSummary,
   creditSummary,
+  reviewQueue,
+  reconciliation,
 }: {
   projectId: string;
   /** 项目记账币种，金额显示按它走 */
@@ -73,6 +77,10 @@ export default function ProjectDetailClient({
   intakeSummary: IntakeSummaryView | null;
   /** 红票与待收提醒，取不到或没有数据时为 null */
   creditSummary: CreditSummaryView | null;
+  /** 低置信度复核队列，取不到时为 null，整张卡不显示 */
+  reviewQueue: ReviewQueueView | null;
+  /** 送货勾稽差异计数，取不到时为 null，整张卡不显示 */
+  reconciliation: ReconciliationSummaryView | null;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -278,6 +286,12 @@ export default function ProjectDetailClient({
         {creditSummary && (
           <CreditCard data={creditSummary} projectId={projectId} currency={currencyCode} t={t} />
         )}
+        {/* 复核队列：识别没把握、缺字段、疑似重复的票据集中处理 */}
+        {reviewQueue && reviewQueue.total > 0 && (
+          <ReviewCard data={reviewQueue} projectId={projectId} t={t} />
+        )}
+        {/* 送货勾稽：已送未开票、已开票未送、退货未红冲与补送重复 */}
+        {reconciliation && <ReconciliationCard data={reconciliation} projectId={projectId} t={t} />}
         {/* 供应商价格：同一商品按月对比，回答「这家是不是涨价了」 */}
         <PriceHistoryCard projectId={projectId} radar={priceRadar} />
 
@@ -736,6 +750,118 @@ function CreditCard({
               </li>
             ))}
           </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 复核队列入口：识别没把握、缺字段、非票据、疑似重复的票据集中在复核页处理。
+ *
+ * 这里只显示总数与四类原因，避免项目页被细节撑满。
+ */
+function ReviewCard({
+  data,
+  projectId,
+  t,
+}: {
+  data: ReviewQueueView;
+  projectId: string;
+  t: (key: string) => string;
+}) {
+  const router = useRouter();
+  const missingFields =
+    data.counts.missing_amount + data.counts.missing_merchant + data.counts.missing_date;
+  const rows: Array<[string, number]> = [
+    ["review.lowConfidence", data.counts.low_confidence],
+    ["review.missingFields", missingFields],
+    ["review.nonInvoice", data.counts.non_invoice],
+    ["review.duplicate", data.counts.suspected_duplicate + data.counts.unmatched_red],
+  ];
+
+  return (
+    <div className="bg-white rounded-md p-4 shadow-card">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-[#0F172A]">{t("review.cardTitle")}</h3>
+          <p className="text-xs text-[#64748B] mt-1">
+            {t("review.cardSubtitle").replace("{n}", String(data.total))}
+          </p>
+        </div>
+        <button
+          onClick={() => router.push(`/project/${projectId}/review`)}
+          className="shrink-0 text-xs text-brand btn-press"
+        >
+          {t("review.open")} →
+        </button>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {rows
+          .filter(([, n]) => n > 0)
+          .map(([key, n]) => (
+            <span
+              key={key}
+              className="rounded bg-[#FFFBEB] px-2 py-0.5 text-[11px] text-[#B45309]"
+            >
+              {t(key)} {n}
+            </span>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+/** 送货勾稽入口：只显示差异计数，明细在勾稽页 */
+function ReconciliationCard({
+  data,
+  projectId,
+  t,
+}: {
+  data: ReconciliationSummaryView;
+  projectId: string;
+  t: (key: string) => string;
+}) {
+  const router = useRouter();
+  const diffRows: Array<[string, number]> = [
+    ["recon.diffDelivered", data.delivered_not_invoiced],
+    ["recon.diffInvoiced", data.invoiced_not_delivered],
+    ["recon.diffReturn", data.return_not_credited],
+    ["recon.diffMismatch", data.mismatches],
+    ["recon.diffDuplicate", data.duplicate_redelivery],
+  ];
+  const diffTotal = diffRows.reduce((sum, [, n]) => sum + n, 0);
+
+  return (
+    <div className="bg-white rounded-md p-4 shadow-card">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-[#0F172A]">{t("recon.cardTitle")}</h3>
+          <p className="text-xs text-[#64748B] mt-1">
+            {t("recon.cardSubtitle").replace("{n}", String(data.notes))}
+          </p>
+        </div>
+        <button
+          onClick={() => router.push(`/project/${projectId}/reconciliation`)}
+          className="shrink-0 text-xs text-brand btn-press"
+        >
+          {t("recon.open")} →
+        </button>
+      </div>
+      {diffTotal === 0 ? (
+        <p className="mt-2 text-xs text-[#64748B]">{t("recon.diffEmpty")}</p>
+      ) : (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {diffRows
+            .filter(([, n]) => n > 0)
+            .map(([key, n]) => (
+              <span
+                key={key}
+                className="rounded bg-[#FEF2F2] px-2 py-0.5 text-[11px] text-[#B91C1C]"
+              >
+                {t(key)} {n}
+              </span>
+            ))}
         </div>
       )}
     </div>
