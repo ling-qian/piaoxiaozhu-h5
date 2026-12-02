@@ -189,6 +189,18 @@ describe("价格雷达路由", () => {
     expect(query).toContain("unit_price");
   });
 
+  it("合并发票明细与对账单行，排除红票与非商品行", async () => {
+    const { app, env, sqls } = makeApp();
+    const res = await app.request(`/projects/${PROJECT_ID}/price-radar`, {}, env);
+
+    expect(res.status).toBe(200);
+    const query = sqls.find((s) => s.includes("invoice_record_lines")) ?? "";
+    expect(query).toContain("UNION ALL");
+    expect(query).toContain("line_type = 'item'");
+    expect(query).toContain("COALESCE(r.invoice_status, 'normal') <> 'red'");
+    expect(query).toContain("COALESCE(invoice_status, 'normal') <> 'red'");
+  });
+
   it("merchant 参数按归一化后的供应商名过滤", async () => {
     const res = await get(
       `/projects/${PROJECT_ID}/price-radar?merchant=${encodeURIComponent("  FRESH   farm ")}`,

@@ -20,7 +20,26 @@ interface Prepared {
   args: unknown[];
 }
 
-function makeDb() {
+interface DbOptions {
+  /** findDuplicateRecord 命中时返回的首次记录 */
+  duplicate?: Record<string, unknown> | null;
+  /** PATCH 读到的已有记录 */
+  existing?: Record<string, unknown> | null;
+  /** 写入后重新查询到的记录 */
+  created?: Record<string, unknown> | null;
+  /** 积分余额；带 raw_text 的创建会扣分 */
+  balance?: number;
+  /** 详情接口里的明细行 */
+  lines?: Record<string, unknown>[];
+  /** 详情接口里的红票原票 */
+  redDetail?: Record<string, unknown> | null;
+  /** 详情接口里的待收提醒 */
+  expectation?: Record<string, unknown> | null;
+  /** 详情接口里已关联的红票 */
+  linkedRed?: Record<string, unknown>[];
+}
+
+function makeDb(options: DbOptions = {}) {
   const prepared: Prepared[] = [];
 
   const db = {
@@ -34,10 +53,26 @@ function makeDb() {
           return stmt;
         },
         async first() {
+          if (sql.includes("CASE WHEN r.dedupe_key")) return options.duplicate ?? null;
+          if (sql.includes("SELECT * FROM invoice_records WHERE id = ?")) {
+            return options.existing ?? null;
+          }
+          if (sql.includes("LEFT JOIN invoice_records d")) return options.created ?? null;
+          if (sql.includes("JOIN invoice_records o")) return options.redDetail ?? null;
+          if (sql.includes("SELECT * FROM credit_expectations")) {
+            return options.expectation ?? null;
+          }
+          if (sql.includes("SUM(delta)")) return { bal: options.balance ?? 0 };
           if (sql.includes("FROM projects")) return { id: PROJECT_ID };
           return null;
         },
         async all() {
+          if (sql.includes("FROM invoice_record_lines")) {
+            return { results: options.lines ?? [] };
+          }
+          if (sql.includes("related_record_id = ?")) {
+            return { results: options.linkedRed ?? [] };
+          }
           return { results: [] };
         },
         async run() {
@@ -54,8 +89,8 @@ function makeDb() {
   return { db: db as unknown as D1Database, prepared };
 }
 
-function makeApp() {
-  const { db, prepared } = makeDb();
+function makeApp(options: DbOptions = {}) {
+  const { db, prepared } = makeDb(options);
   const app = new Hono<{ Bindings: Env; Variables: { user: never } }>();
   app.use("*", async (c, next) => {
     c.set("user", { id: "user-1" } as never);
@@ -143,5 +178,268 @@ describe("POST /records/batch", () => {
 
     expect(res.status).toBe(400);
     expect(prepared.some((p) => p.sql.includes("INSERT INTO invoice_records"))).toBe(false);
+  });
+});
+
+const RECORD_ID = "22222222-2222-4222-8222-222222222222";
+
+function makeRecordRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: RECORD_ID,
+    project_id: PROJECT_ID,
+    file_id: null,
+    user_id: "user-1",
+    direction: "out",
+    merchant_name: "Sysco",
+    tax_no: null,
+    amount: 100.45,
+    tax_amount: null,
+    invoice_date: "2026-11-20",
+    invoice_code: null,
+    invoice_no: "INV-001",
+    category_code: null,
+    category_l1: null,
+    category_l2: null,
+    confidence: null,
+    raw_text: null,
+    reason: null,
+    item_name: null,
+    quantity: null,
+    unit: null,
+    unit_price: null,
+    is_manual_corrected: 0,
+    created_at: "2026-11-20T00:00:00Z",
+    updated_at: "2026-11-20T00:00:00Z",
+    invoice_fingerprint: null,
+    fingerprint_strength: null,
+    duplicate_of: null,
+    verify_status: null,
+    verify_detail: null,
+    verify_checked_at: null,
+    dedupe_key: null,
+    invoice_status: "normal",
+    related_record_id: null,
+    duplicate_match: null,
+    line_no: 1,
+    ...overrides,
+  };
+}
+
+describe("POST /records 查重", () => {
+  it("写入三字段查重键，并标记首次记录来源", async () => {
+    const { app, env, prepared } = makeApp({
+      duplicate: {
+        id: "record-old",
+        project_id: "project-old",
+        project_name: "老项目",
+        created_at: "2026-10-01T00:00:00Z",
+        invoice_date: "2026-11-20",
+        amount: 100.45,
+        match: "dedupe_key",
+      },
+      created: makeRecordRow({
+        duplicate_of: "record-old",
+        duplicate_match: "dedupe_key",
+        dedupe_key: "v1|INV001|2026-11-20|10045",
+        duplicate_project_name: "老项目",
+        duplicate_created_at: "2026-10-01T00:00:00Z",
+      }),
+    });
+
+    const res = await app.request(
+      "/api/records",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project_id: PROJECT_ID,
+          direction: "out",
+          merchant_name: "Sysco",
+          invoice_no: "INV-001",
+          invoice_date: "2026-11-20",
+          amount: 100.45,
+        }),
+      },
+      env
+    );
+
+    expect(res.status).toBe(201);
+    const insert = prepared.find((p) => p.sql.includes("INSERT INTO invoice_records"))!;
+    // 列顺序：… duplicate_of(22) … dedupe_key(26) invoice_status(27)
+    // related_record_id(28) related_match(29) duplicate_match(30) dedupe_checked_at(31)
+    expect(insert.args[22]).toBe("record-old");
+    expect(insert.args[26]).toBe("v1|INV001|2026-11-20|10045");
+    expect(insert.args[27]).toBe("normal");
+    expect(insert.args[28]).toBeNull();
+    expect(insert.args[29]).toBeNull();
+    expect(insert.args[30]).toBe("dedupe_key");
+    expect(insert.args[31]).toBeTruthy();
+  });
+
+  it("红冲票不标记重复，改为关联原票", async () => {
+    const { app, env, prepared } = makeApp({
+      balance: 10,
+      duplicate: {
+        id: "record-old",
+        project_id: "project-old",
+        project_name: "老项目",
+        created_at: "2026-10-01T00:00:00Z",
+        invoice_date: "2026-11-20",
+        amount: 100.45,
+        match: "dedupe_key",
+      },
+      created: makeRecordRow({ invoice_status: "red", related_record_id: "record-old" }),
+    });
+
+    const res = await app.request(
+      "/api/records",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project_id: PROJECT_ID,
+          direction: "out",
+          invoice_no: "INV-001",
+          invoice_date: "2026-11-20",
+          amount: 100.45,
+          raw_text: "红字发票 对应原票",
+        }),
+      },
+      env
+    );
+
+    expect(res.status).toBe(201);
+    const insert = prepared.find((p) => p.sql.includes("INSERT INTO invoice_records"))!;
+    expect(insert.args[22]).toBeNull();
+    expect(insert.args[27]).toBe("red");
+    expect(insert.args[28]).toBe("record-old");
+    expect(insert.args[29]).toBe("auto_key");
+  });
+});
+
+describe("PATCH /records/:id 查重", () => {
+  it("改金额后用合并后的新金额重算查重键", async () => {
+    const { app, env, prepared } = makeApp({
+      existing: makeRecordRow(),
+      created: makeRecordRow({ amount: 120, dedupe_key: "v1|INV001|2026-11-20|12000" }),
+    });
+
+    const res = await app.request(
+      `/api/records/${RECORD_ID}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount: 120 }),
+      },
+      env
+    );
+
+    expect(res.status).toBe(200);
+    const recompute = prepared.find((p) => p.sql.includes("SET invoice_fingerprint"))!;
+    // 绑定顺序：指纹、强度、查重键、状态、关联票、匹配方式、重复票、匹配方式、检查时间、id
+    expect(recompute.args[2]).toBe("v1|INV001|2026-11-20|12000");
+    expect(recompute.args[3]).toBe("normal");
+  });
+
+  it("红票改金额后仍写负数，不会把 -100 改成 +80", async () => {
+    const { app, env, prepared } = makeApp({
+      existing: makeRecordRow({ amount: -100 }),
+      created: makeRecordRow({ amount: -80, invoice_status: "red" }),
+    });
+
+    const res = await app.request(
+      `/api/records/${RECORD_ID}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount: 80, raw_text: "红字发票 对应原票" }),
+      },
+      env
+    );
+
+    expect(res.status).toBe(200);
+    const update = prepared.find((p) => p.sql.startsWith("UPDATE invoice_records SET amount"))!;
+    expect(update.args[0]).toBe(-80);
+
+    const recompute = prepared.find((p) => p.sql.includes("SET invoice_fingerprint"))!;
+    expect(recompute.args[3]).toBe("red");
+  });
+});
+
+describe("GET /records/:id 明细与红票", () => {
+  it("红票返回行项目、合计校验与原票详情", async () => {
+    const { app, env } = makeApp({
+      created: makeRecordRow({
+        amount: -72,
+        related_record_id: "blue-1",
+        related_match: "auto_amount",
+      }),
+      lines: [
+        { id: "l1", line_no: 1, item_name: "鸡蛋", amount: 60 },
+        { id: "l2", line_no: 2, item_name: "牛奶", amount: 12 },
+      ],
+      redDetail: {
+        related_record_id: "blue-1",
+        related_match: "auto_amount",
+        related_project_id: PROJECT_ID,
+        related_merchant_name: "Sysco",
+        related_invoice_date: "2026-11-20",
+        related_amount: 72,
+      },
+    });
+
+    const res = await app.request(`/api/records/${RECORD_ID}`, {}, env);
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      related_match: string | null;
+      lines: unknown[];
+      line_check: unknown;
+      red: unknown;
+      credit: unknown;
+    };
+    expect(body.related_match).toBe("auto_amount");
+    expect(body.lines).toHaveLength(2);
+    expect(body.line_check).toEqual({ sum: 72, total: -72, ok: false, diff: 144 });
+    expect(body.red).toMatchObject({ related_record_id: "blue-1", related_match: "auto_amount" });
+    expect(body.credit).toBeNull();
+  });
+
+  it("蓝票返回待收提醒与已收到的红票", async () => {
+    const { app, env } = makeApp({
+      created: makeRecordRow({ amount: 100 }),
+      expectation: {
+        id: "exp-1",
+        expected_amount: 100,
+        expected_date: "2026-12-31",
+        status: "open",
+        note: "等供应商红冲",
+      },
+      linkedRed: [
+        { id: "red-1", amount: -40, invoice_date: "2026-12-01", created_at: "x" },
+      ],
+    });
+
+    const res = await app.request(`/api/records/${RECORD_ID}`, {}, env);
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      lines: unknown[];
+      red: unknown;
+      credit: {
+        expectation_id: string;
+        status: string;
+        received_amount: number;
+        linked: unknown[];
+      };
+    };
+    expect(body.lines).toEqual([]);
+    expect(body.red).toBeNull();
+    expect(body.credit).toMatchObject({
+      expectation_id: "exp-1",
+      status: "open",
+      received_amount: 40,
+    });
+    expect(body.credit.linked).toHaveLength(1);
   });
 });

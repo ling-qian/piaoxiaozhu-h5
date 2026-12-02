@@ -11,6 +11,7 @@
  */
 
 import { recognizeViaLLM } from "./ocr-vision";
+import type { InvoiceLineDraft } from "./invoice-lines";
 import type { Locale } from "./locale";
 import { cosUploadForVision } from "./cos";
 
@@ -37,6 +38,8 @@ export interface OcrResult {
   isInvoice: boolean;
   invoiceWarning: string | null;
   lineCheck: Record<string, unknown> | null;
+  /** PDF 文字层提取出的行项目；图片发票目前不返回 */
+  lineItems?: InvoiceLineDraft[] | null;
 }
 
 export type OcrFailure = "no_service" | "timeout" | "network" | "bad_response" | "rejected";
@@ -72,6 +75,7 @@ export interface OcrRaw {
   is_invoice?: boolean;
   invoice_warning?: string | null;
   line_check?: Record<string, unknown> | null;
+  line_items?: unknown;
 }
 
 /** 识别一张票据。图片字节直接透传，不落盘。 */

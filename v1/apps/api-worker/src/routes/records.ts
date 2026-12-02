@@ -8,10 +8,12 @@ import { Hono } from "hono";
 import type { Env } from "../env";
 import type { InvoiceRecordRow, UserRow } from "../db/types";
 import { badRequest, isUuid, notFound, paymentRequired } from "../lib/http";
+import { findCreditOriginal, loadCreditDetail, loadRedDetail, normalizeRedAmount, refreshCreditExpectation } from "../lib/credit";
 import { checkInvoice, deriveVerdict } from "../lib/invoice-check";
 import { normalizeBatchLines } from "../lib/bill-lines";
 import { COST_INVOICE_OCR, consumePoints } from "../lib/points";
 import { invoiceFingerprint } from "../lib/invoice-identity";
+import { loadRecordLines, summarizeLineCheck } from "../lib/invoice-lines";
 import { buildDedupeKey, detectInvoiceStatus, findDuplicateRecord } from "../lib/receipt-dedupe";
 import { nowIso } from "../lib/time";
 
@@ -70,6 +72,7 @@ function toPayload(r: InvoiceRecordRow) {
     dedupe_key: r.dedupe_key ?? null,
     invoice_status: r.invoice_status ?? "normal",
     related_record_id: r.related_record_id ?? null,
+    related_match: r.related_match ?? null,
     duplicate_match: r.duplicate_match ?? null,
     // 列表/详情 JOIN 出来的首次重复来源；单条查询没有时为空
     duplicate_project_name: r.duplicate_project_name ?? null,
@@ -189,7 +192,19 @@ router.post("/records", async (c) => {
   const id = crypto.randomUUID();
   const ts = nowIso();
   const invoiceStatus = detectInvoiceStatus(body?.raw_text ?? null);
-  const cents = amount === null ? null : Math.round(amount * 100);
+  // 红票统一存负数，报表求和自动抵扣；非红票保留用户输入
+  const normalizedAmount =
+    invoiceStatus === "red" ? normalizeRedAmount(amount, invoiceStatus) : amount;
+  const normalizedTaxAmount =
+    invoiceStatus === "red"
+      ? normalizeRedAmount(
+          body?.tax_amount === null || body?.tax_amount === undefined
+            ? null
+            : Number(body.tax_amount),
+          invoiceStatus
+        )
+      : body?.tax_amount ?? null;
+  const cents = normalizedAmount === null ? null : Math.round(normalizedAmount * 100);
 
   // 指纹：与旧后端同一算法，否则历史记录查重会失效
   const fp = await invoiceFingerprint({
@@ -212,13 +227,26 @@ router.post("/records", async (c) => {
   let duplicateOf: string | null = null;
   let duplicateMatch: string | null = null;
   let relatedRecordId: string | null = null;
+  let relatedMatch: string | null = null;
   if (invoiceStatus === "red") {
     const original = await findDuplicateRecord(c.env.DB, u.id, {
       dedupeKey,
       fingerprint: fp?.[0] ?? null,
       excludeId: id,
     });
-    relatedRecordId = original?.id ?? null;
+    if (original) {
+      relatedRecordId = original.id;
+      relatedMatch = "auto_key";
+    } else {
+      const hit = await findCreditOriginal(c.env.DB, u.id, {
+        merchantName: body?.merchant_name ?? null,
+        amount: normalizedAmount,
+        invoiceDate: body?.invoice_date ?? null,
+        excludeId: id,
+      });
+      relatedRecordId = hit?.id ?? null;
+      relatedMatch = hit ? "auto_amount" : null;
+    }
   } else {
     const dup = await findDuplicateRecord(c.env.DB, u.id, {
       dedupeKey,
@@ -237,9 +265,7 @@ router.post("/records", async (c) => {
     invoiceDate: body?.invoice_date ?? null,
     totalAmountCents: cents,
     taxAmountCents:
-      body?.tax_amount === null || body?.tax_amount === undefined
-        ? null
-        : Math.round(Number(body.tax_amount) * 100),
+      normalizedTaxAmount === null ? null : Math.round(Number(normalizedTaxAmount) * 100),
   });
   const verdict = deriveVerdict(checks);
 
@@ -251,11 +277,11 @@ router.post("/records", async (c) => {
        is_manual_corrected, created_at, updated_at,
        invoice_fingerprint, fingerprint_strength, duplicate_of,
        verify_status, verify_detail, verify_checked_at,
-       dedupe_key, invoice_status, related_record_id,
+       dedupe_key, invoice_status, related_record_id, related_match,
        duplicate_match, dedupe_checked_at
      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?,
                ?, ?, ?, ?, ?, ?,
-               ?, ?, ?, ?, ?, ?)`
+               ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
@@ -265,8 +291,8 @@ router.post("/records", async (c) => {
       direction,
       body?.merchant_name ?? null,
       body?.tax_no ?? null,
-      amount,
-      body?.tax_amount ?? null,
+      normalizedAmount,
+      normalizedTaxAmount,
       body?.invoice_date ?? null,
       body?.invoice_code ?? null,
       body?.invoice_no ?? null,
@@ -287,6 +313,7 @@ router.post("/records", async (c) => {
       dedupeKey,
       invoiceStatus,
       relatedRecordId,
+      relatedMatch,
       duplicateMatch,
       ts
     )
@@ -499,6 +526,22 @@ router.patch("/records/:id", async (c) => {
 
   const body = await c.req.json<any>().catch(() => ({}));
 
+  // 红票金额先规范成负数，避免第一次 UPDATE 写入正数后再补一次。
+  // 用户显式改金额时也必须走这里，否则 PATCH 会把 -100 改回 +100。
+  const previewStatus = detectInvoiceStatus(
+    body?.raw_text !== undefined ? body.raw_text : existing.raw_text
+  );
+  if (previewStatus === "red") {
+    const rawAmount = body?.amount !== undefined ? body.amount : existing.amount;
+    if (rawAmount !== null && rawAmount !== undefined && Number(rawAmount) > 0) {
+      body.amount = -Math.abs(Number(rawAmount));
+    }
+    const rawTax = body?.tax_amount !== undefined ? body.tax_amount : existing.tax_amount;
+    if (rawTax !== null && rawTax !== undefined && Number(rawTax) > 0) {
+      body.tax_amount = -Math.abs(Number(rawTax));
+    }
+  }
+
   const fields: Array<[string, unknown]> = [
     ["direction", body?.direction],
     ["merchant_name", body?.merchant_name],
@@ -574,13 +617,30 @@ router.patch("/records/:id", async (c) => {
   let duplicateOf: string | null = null;
   let duplicateMatch: string | null = null;
   let relatedRecordId: string | null = null;
+  let relatedMatch: string | null = null;
   const dup = await findDuplicateRecord(c.env.DB, u.id, {
     dedupeKey,
     fingerprint: fp?.[0] ?? null,
     excludeId: id,
   });
   if (invoiceStatus === "red") {
-    relatedRecordId = dup?.id ?? null;
+    // 人工关联优先：改金额/商户不应把用户选过的原票冲掉
+    if (existing.related_record_id && existing.related_match === "manual") {
+      relatedRecordId = existing.related_record_id;
+      relatedMatch = "manual";
+    } else if (dup) {
+      relatedRecordId = dup.id;
+      relatedMatch = "auto_key";
+    } else {
+      const hit = await findCreditOriginal(c.env.DB, u.id, {
+        merchantName: body?.merchant_name !== undefined ? body.merchant_name : existing.merchant_name,
+        amount: mergedAmount,
+        invoiceDate: mergedInvoiceDate,
+        excludeId: id,
+      });
+      relatedRecordId = hit?.id ?? null;
+      relatedMatch = hit ? "auto_amount" : null;
+    }
   } else {
     duplicateOf = dup?.id ?? null;
     duplicateMatch = dup?.match ?? null;
@@ -589,7 +649,7 @@ router.patch("/records/:id", async (c) => {
   await c.env.DB.prepare(
     `UPDATE invoice_records
      SET invoice_fingerprint = ?, fingerprint_strength = ?, dedupe_key = ?,
-         invoice_status = ?, related_record_id = ?,
+         invoice_status = ?, related_record_id = ?, related_match = ?,
          duplicate_of = ?, duplicate_match = ?, dedupe_checked_at = ?
      WHERE id = ?`
   )
@@ -599,12 +659,19 @@ router.patch("/records/:id", async (c) => {
       dedupeKey,
       invoiceStatus,
       relatedRecordId,
+      relatedMatch,
       duplicateOf,
       duplicateMatch,
       nowIso(),
       id
     )
     .run();
+
+  // 关联变化会影响原票的待收提醒
+  if (relatedRecordId) await refreshCreditExpectation(c.env.DB, u.id, relatedRecordId);
+  if (existing.related_record_id && existing.related_record_id !== relatedRecordId) {
+    await refreshCreditExpectation(c.env.DB, u.id, existing.related_record_id);
+  }
 
   const fresh = await c.env.DB.prepare(
     `SELECT r.*, dp.name AS duplicate_project_name, d.created_at AS duplicate_created_at
@@ -633,7 +700,19 @@ router.get("/records/:id", async (c) => {
     .bind(id, u.id)
     .first<InvoiceRecordRow>();
   if (!row) throw notFound("Record not found");
-  return c.json(toPayload(row));
+
+  const lines = await loadRecordLines(c.env.DB, id, u.id);
+  const [red, credit] = await Promise.all([
+    loadRedDetail(c.env.DB, u.id, row),
+    loadCreditDetail(c.env.DB, u.id, id),
+  ]);
+  return c.json({
+    ...toPayload(row),
+    lines,
+    line_check: summarizeLineCheck(lines, row.amount === null ? null : Number(row.amount)),
+    red,
+    credit,
+  });
 });
 
 router.delete("/records/:id", async (c) => {

@@ -21,6 +21,7 @@ import { Hono } from "hono";
 import type { Env } from "../env";
 import { badRequest, forbidden, notFound, serverError, unauthorized } from "../lib/http";
 import { sameHash } from "../lib/email-code";
+import { buildDedupeKey, detectInvoiceStatus } from "../lib/receipt-dedupe";
 import { generatePartnerCode } from "../lib/partners";
 import { sendOutboundMail } from "../lib/outbound-mail";
 import { WECHAT_DISABLED_MESSAGE, isIntlDeployment } from "../lib/region";
@@ -517,5 +518,64 @@ function todayStartUtc(): string {
   d.setUTCHours(0, 0, 0, 0);
   return d.toISOString();
 }
+
+/**
+ * 一次性回填查重键。
+ *
+ * 只处理 dedupe_checked_at IS NULL 的行：没有票号/日期/金额的行 key 会一直是
+ * NULL，若只按 key IS NULL 选，会每次重复扫到同一批。接口幂等，可分批多次调用。
+ */
+router.post("/admin/backfill-dedupe", async (c) => {
+  requireAdmin(c);
+
+  const rawLimit = Number(c.req.query("limit") ?? 500);
+  const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? rawLimit : 500, 1), 1000);
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, invoice_no, invoice_date, amount, raw_text
+     FROM invoice_records
+     WHERE dedupe_checked_at IS NULL
+     ORDER BY created_at ASC
+     LIMIT ?`
+  )
+    .bind(limit)
+    .all<{
+      id: string;
+      invoice_no: string | null;
+      invoice_date: string | null;
+      amount: number | null;
+      raw_text: string | null;
+    }>();
+
+  const rows = results ?? [];
+  let updated = 0;
+  for (const row of rows) {
+    const cents = row.amount === null ? null : Math.round(Number(row.amount) * 100);
+    const key = buildDedupeKey({
+      invoiceNo: row.invoice_no,
+      invoiceDate: row.invoice_date,
+      amountCents: cents,
+    });
+    const status = detectInvoiceStatus(row.raw_text);
+    await c.env.DB.prepare(
+      `UPDATE invoice_records
+       SET dedupe_key = ?, invoice_status = ?, dedupe_checked_at = ?
+       WHERE id = ?`
+    )
+      .bind(key, status, nowIso(), row.id)
+      .run();
+    updated += 1;
+  }
+
+  const remaining = await c.env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM invoice_records WHERE dedupe_checked_at IS NULL"
+  ).first<{ n: number }>();
+
+  return c.json({
+    scanned: rows.length,
+    updated,
+    remaining: Number(remaining?.n ?? 0),
+  });
+});
 
 export default router;

@@ -17,6 +17,7 @@ import {
   revokeIntakeLink,
   type IntakeSummaryView,
 } from "@/lib/actions/intake-actions";
+import type { CreditSummaryView } from "@/lib/actions/credit-actions";
 import type {
   Finding,
   ProjectFindings,
@@ -54,6 +55,7 @@ export default function ProjectDetailClient({
   outstanding,
   priceRadar,
   intakeSummary,
+  creditSummary,
 }: {
   projectId: string;
   /** 项目记账币种，金额显示按它走 */
@@ -69,6 +71,8 @@ export default function ProjectDetailClient({
   priceRadar: PriceRadar | null;
   /** 本月收票回执与客户进度链接，取不到时为 null，整张卡不显示 */
   intakeSummary: IntakeSummaryView | null;
+  /** 红票与待收提醒，取不到或没有数据时为 null */
+  creditSummary: CreditSummaryView | null;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -269,6 +273,10 @@ export default function ProjectDetailClient({
             currency={currencyCode}
             t={t}
           />
+        )}
+        {/* 红票与待收：未关联红票、逾期待收提醒 */}
+        {creditSummary && (
+          <CreditCard data={creditSummary} projectId={projectId} currency={currencyCode} t={t} />
         )}
         {/* 供应商价格：同一商品按月对比，回答「这家是不是涨价了」 */}
         <PriceHistoryCard projectId={projectId} radar={priceRadar} />
@@ -634,6 +642,101 @@ function IntakeReceiptCard({
         <p className="mt-2.5 text-[10px] text-[#94A3B8]">
           {t("intake.expires").replace("{date}", link.expiresAt.slice(0, 10))}
         </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 红票与贷项：未关联红票、待收提醒与逾期。
+ *
+ * 点击任一行进入结果页，在那里关联原票或维护提醒。
+ */
+function CreditCard({
+  data,
+  projectId,
+  currency,
+  t,
+}: {
+  data: CreditSummaryView;
+  projectId: string;
+  currency: string;
+  t: (key: string) => string;
+}) {
+  const router = useRouter();
+  if (data.unmatchedCount === 0 && data.openCount === 0 && data.receivedMonthCount === 0) {
+    return null;
+  }
+
+  const unmatched = data.unmatchedRed.slice(0, 3);
+  const open = data.openExpectations.slice(0, 3);
+
+  return (
+    <div className="bg-white rounded-md p-4 shadow-card">
+      <div className="flex items-start justify-between gap-3">
+        <h3 className="text-sm font-semibold text-[#0F172A]">{t("credit.cardTitle")}</h3>
+        <span className="text-[11px] text-[#94A3B8]">
+          {t("credit.cardCounts")
+            .replace("{unmatched}", String(data.unmatchedCount))
+            .replace("{open}", String(data.openCount))
+            .replace("{received}", String(data.receivedMonthCount))}
+        </span>
+      </div>
+
+      {unmatched.length > 0 && (
+        <div className="mt-2.5">
+          <p className="text-[11px] font-medium text-[#B91C1C]">{t("credit.unmatchedTitle")}</p>
+          <ul className="mt-1 space-y-1">
+            {unmatched.map((r) => (
+              <li key={r.id}>
+                <button
+                  onClick={() => router.push(`/result?recordId=${r.id}&project=${projectId}`)}
+                  className="flex w-full items-baseline justify-between gap-2 text-left text-xs hover:bg-[#F8FAFC]"
+                >
+                  <span className="min-w-0 truncate text-[#475569]">
+                    {r.merchantName || t("outstanding.noMerchant")}
+                    {r.invoiceDate ? ` · ${r.invoiceDate}` : ""}
+                  </span>
+                  <span className="shrink-0 font-medium text-[#B91C1C]">
+                    {formatMoney(Math.abs(r.amount), currency)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {open.length > 0 && (
+        <div className="mt-3">
+          <p className="text-[11px] font-medium text-[#B45309]">{t("credit.openTitle")}</p>
+          <ul className="mt-1 space-y-1">
+            {open.map((e) => (
+              <li key={e.id}>
+                <button
+                  onClick={() => router.push(`/result?recordId=${e.recordId}&project=${projectId}`)}
+                  className="flex w-full items-baseline justify-between gap-2 text-left text-xs hover:bg-[#F8FAFC]"
+                >
+                  <span className="min-w-0 truncate text-[#475569]">
+                    {e.merchantName || t("outstanding.noMerchant")}
+                    {e.expectedDate ? ` · ${e.expectedDate}` : ""}
+                    {e.overdue ? (
+                      <span className="ml-1 text-[10px] font-medium text-[#B91C1C]">
+                        {t("credit.overdue")}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="shrink-0 text-[#92400E]">
+                    {e.expectedAmount === null ? "-" : formatMoney(e.expectedAmount, currency)}
+                    {e.receivedAmount > 0
+                      ? ` · ${t("credit.receivedShort").replace("{amount}", formatMoney(e.receivedAmount, currency))}`
+                      : ""}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );
@@ -1092,6 +1195,11 @@ function RecordTable({
                           {t("record.duplicateBadge")}
                         </span>
                       )}
+                      {r.invoiceStatus === "red" && (
+                        <span className="shrink-0 rounded bg-[#FEF2F2] px-1.5 py-0.5 text-[10px] font-medium text-[#B91C1C]">
+                          {t("red.badge")}
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td className="px-5 py-3">
@@ -1232,6 +1340,7 @@ function RecordList({
                   currency={currency}
                   duplicateLabel={r.isDuplicate ? t("record.duplicateBadge") : undefined}
                   duplicateTitle={duplicateTitle(r, t)}
+                  redLabel={r.invoiceStatus === "red" ? t("red.badge") : undefined}
                 />
               </div>
               <button

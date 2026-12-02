@@ -35,6 +35,7 @@ import emailRoutes from "./routes/email";
 import receiptRoutes from "./routes/receipts";
 import intakeRoutes from "./routes/intake";
 import publicIntakeRoutes from "./routes/public-intake";
+import creditRoutes from "./routes/credit";
 import accountantRoutes from "./routes/accountant";
 import partnerRoutes from "./routes/partner";
 import { maybeRunScheduledDigest } from "./lib/digest";
@@ -135,6 +136,7 @@ app.route("/api", publicPriceCheckRoutes);
 app.route("/api", receiptRoutes);
 app.route("/api", intakeRoutes);
 app.route("/api", publicIntakeRoutes);
+app.route("/api", creditRoutes);
 app.route("/api", emailRoutes);
 // 会计工作台只注册 GET；/partner/claim 是会计绑定自己账号的唯一写入口
 app.route("/api", accountantRoutes);

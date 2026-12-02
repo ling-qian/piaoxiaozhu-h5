@@ -6,6 +6,20 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { CATEGORIES, CATEGORY_MAP, categoryLabel, resolveCategoryCode } from "@/lib/constants";
 import { formatAmount } from "@/lib/utils";
 import { getRecord, updateRecord, createManualRecord } from "@/lib/actions/record-actions";
+import type {
+  RecordLineView,
+  LineCheckView,
+  RedDetailView,
+  CreditDetailView,
+} from "@/lib/actions/record-actions";
+import {
+  cancelCreditExpectation,
+  createCreditExpectation,
+  getCreditCandidates,
+  linkRedRecord,
+  unlinkRedRecord,
+  type CreditCandidateView,
+} from "@/lib/actions/credit-actions";
 import { getProjects } from "@/lib/actions/project-actions";
 import { useToast } from "@/components/toast";
 import { PageSpinner } from "@/components/spinner";
@@ -41,6 +55,12 @@ interface RecordData {
   confidence: number;
   rawText: string | null;
   imageUrl: string | null;
+  invoiceStatus?: string;
+  relatedMatch?: string | null;
+  lines?: RecordLineView[];
+  lineCheck?: LineCheckView | null;
+  red?: RedDetailView | null;
+  credit?: CreditDetailView | null;
 }
 
 function toNum(v: unknown): number {
@@ -84,6 +104,11 @@ function ResultContent() {
   // MED-6: 原图和OCR原文
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [rawText, setRawText] = useState<string | null>(null);
+  const [lines, setLines] = useState<RecordLineView[]>([]);
+  const [lineCheck, setLineCheck] = useState<LineCheckView | null>(null);
+  const [invoiceStatus, setInvoiceStatus] = useState("normal");
+  const [red, setRed] = useState<RedDetailView | null>(null);
+  const [credit, setCredit] = useState<CreditDetailView | null>(null);
   const [showOriginalImage, setShowOriginalImage] = useState(false);
 
   useEffect(() => {
@@ -124,6 +149,11 @@ function ResultContent() {
           setTaxRate(record.taxRate);
           setAmountWithoutTax(record.amountWithoutTax ? toNum(record.amountWithoutTax) : null);
           setInvoiceItems(record.items);
+          setLines(record.lines ?? []);
+          setLineCheck(record.lineCheck ?? null);
+          setInvoiceStatus(record.invoiceStatus ?? "normal");
+          setRed(record.red ?? null);
+          setCredit(record.credit ?? null);
         }
         setLoading(false);
       });
@@ -241,6 +271,22 @@ function ResultContent() {
             buyerTaxNo={buyerTaxNo}
             sellerTaxNo={sellerTaxNo}
             invoiceItems={invoiceItems}
+          />
+        )}
+
+        {/* PDF 发票的商品明细：只读，供价格历史与核对 */}
+        {lines.length > 0 && <LineItemsCard lines={lines} check={lineCheck} />}
+
+        {/* 红票关联与待收提醒 */}
+        {!isManual && recordId && (
+          <RedCreditCard
+            recordId={recordId}
+            invoiceStatus={invoiceStatus}
+            red={red}
+            credit={credit}
+            amount={Math.abs(toNum(amount) || 0)}
+            onRedChange={setRed}
+            onCreditChange={setCredit}
           />
         )}
 
@@ -487,6 +533,376 @@ function DirectionButton({
     >
       {label}
     </button>
+  );
+}
+
+/** PDF 发票的商品明细：只读，供核对与价格历史使用 */
+function LineItemsCard({
+  lines,
+  check,
+}: {
+  lines: RecordLineView[];
+  check: LineCheckView | null;
+}) {
+  const { t } = useI18n();
+  const typeKey: { [key: string]: string } = {
+    item: "lines.type.item",
+    freight: "lines.type.freight",
+    discount: "lines.type.discount",
+    deposit: "lines.type.deposit",
+    fee: "lines.type.fee",
+  };
+
+  return (
+    <div className="bg-white rounded-md p-4 shadow-card animate-fade-in-up">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-[#0F172A]">{t("lines.title")}</h3>
+        <span className="text-xs text-[#94A3B8]">
+          {t("lines.count").replace("{n}", String(lines.length))}
+        </span>
+      </div>
+
+      <div className="mt-2 divide-y divide-[#F1F5F9]">
+        {lines.map((line) => (
+          <div key={line.id} className="flex items-start gap-2 py-2 text-xs">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[#0F172A]">{line.item_name || "-"}</p>
+              <p className="mt-0.5 text-[#94A3B8]">
+                {line.quantity !== null
+                  ? `${formatAmount(line.quantity)} ${line.unit ?? ""} × ${
+                      line.unit_price !== null ? formatAmount(line.unit_price) : "-"
+                    }`
+                  : ""}
+                {line.line_type !== "item"
+                  ? `${line.quantity !== null ? " · " : ""}${t(typeKey[line.line_type] ?? "lines.type.fee")}`
+                  : ""}
+              </p>
+            </div>
+            <span className="shrink-0 text-[#0F172A]">{formatAmount(line.amount)}</span>
+          </div>
+        ))}
+      </div>
+
+      {check && !check.ok && check.total !== null && (
+        <p className="mt-2 rounded-lg bg-[#FEF3C7] px-3 py-2 text-[11px] leading-relaxed text-[#92400E]">
+          {t("lines.mismatch")
+            .replace("{sum}", formatAmount(check.sum))
+            .replace("{total}", formatAmount(check.total))
+            .replace("{diff}", formatAmount(check.diff ?? 0))}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 红票关联与待收提醒。
+ *
+ * 红票：显示原票或让人工选择；蓝票：可标记「已申请红票」并跟踪逾期。
+ */
+function RedCreditCard({
+  recordId,
+  invoiceStatus,
+  red,
+  credit,
+  amount,
+  onRedChange,
+  onCreditChange,
+}: {
+  recordId: string;
+  invoiceStatus: string;
+  red: RedDetailView | null;
+  credit: CreditDetailView | null;
+  amount: number;
+  onRedChange: (value: RedDetailView | null) => void;
+  onCreditChange: (value: CreditDetailView | null) => void;
+}) {
+  const { t } = useI18n();
+  const { showToast } = useToast();
+  const isRed = invoiceStatus === "red";
+
+  const [candidates, setCandidates] = useState<CreditCandidateView[]>([]);
+  const [showCandidates, setShowCandidates] = useState(false);
+  const [keyword, setKeyword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [expectedAmount, setExpectedAmount] = useState(amount > 0 ? String(amount) : "");
+  const [expectedDate, setExpectedDate] = useState("");
+
+  async function loadCandidates(q?: string) {
+    setLoading(true);
+    const list = await getCreditCandidates(recordId, q);
+    setCandidates(list);
+    setLoading(false);
+  }
+
+  async function openCandidates() {
+    setShowCandidates(true);
+    await loadCandidates();
+  }
+
+  async function handleLink(candidate: CreditCandidateView) {
+    setBusy(true);
+    const ok = await linkRedRecord(recordId, candidate.id);
+    setBusy(false);
+    if (!ok) {
+      showToast(t("red.linkFailed"), "error");
+      return;
+    }
+    onRedChange({
+      related_record_id: candidate.id,
+      related_match: "manual",
+      related_project_id: candidate.projectId,
+      related_merchant_name: candidate.merchantName,
+      related_invoice_date: candidate.invoiceDate,
+      related_amount: candidate.amount,
+    });
+    setShowCandidates(false);
+  }
+
+  async function handleUnlink() {
+    setBusy(true);
+    const ok = await unlinkRedRecord(recordId);
+    setBusy(false);
+    if (!ok) {
+      showToast(t("red.unlinkFailed"), "error");
+      return;
+    }
+    onRedChange(null);
+  }
+
+  async function handleCreateExpectation() {
+    setBusy(true);
+    const created = await createCreditExpectation(recordId, {
+      expectedAmount: expectedAmount ? Number(expectedAmount) : null,
+      expectedDate: expectedDate || null,
+    });
+    setBusy(false);
+    if (!created) {
+      showToast(t("credit.createFailed"), "error");
+      return;
+    }
+    onCreditChange({
+      expectation_id: created.id,
+      expected_amount: created.expectedAmount,
+      expected_date: created.expectedDate,
+      status: "open",
+      note: null,
+      received_amount: 0,
+      linked: [],
+    });
+    setShowForm(false);
+  }
+
+  async function handleCancelExpectation() {
+    if (!credit) return;
+    setBusy(true);
+    const ok = await cancelCreditExpectation(credit.expectation_id);
+    setBusy(false);
+    if (!ok) {
+      showToast(t("credit.cancelFailed"), "error");
+      return;
+    }
+    onCreditChange(null);
+  }
+
+  // 普通蓝票且没有提醒、也没在填表单：只留一个轻量入口
+  if (!isRed && !credit && !showForm) {
+    return (
+      <button
+        onClick={() => setShowForm(true)}
+        className="w-full rounded-md border border-dashed border-[#CBD5E1] bg-white py-2.5 text-xs text-[#64748B] btn-press"
+      >
+        {t("credit.mark")}
+      </button>
+    );
+  }
+
+  if (!isRed && !credit && showForm) {
+    return (
+      <div className="bg-white rounded-md p-4 shadow-card animate-fade-in-up">
+        <h3 className="text-sm font-semibold text-[#0F172A]">{t("credit.title")}</h3>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <label className="text-xs text-[#64748B]">
+            {t("credit.expectedAmount")}
+            <input
+              type="number"
+              inputMode="decimal"
+              value={expectedAmount}
+              onChange={(e) => setExpectedAmount(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-sm"
+            />
+          </label>
+          <label className="text-xs text-[#64748B]">
+            {t("credit.expectedDate")}
+            <input
+              type="date"
+              value={expectedDate}
+              onChange={(e) => setExpectedDate(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-sm"
+            />
+          </label>
+        </div>
+        <div className="mt-3 flex gap-2">
+          <button
+            onClick={handleCreateExpectation}
+            disabled={busy}
+            className="flex-1 rounded-lg bg-brand py-2 text-sm text-white btn-press disabled:opacity-50"
+          >
+            {t("common.save")}
+          </button>
+          <button
+            onClick={() => setShowForm(false)}
+            disabled={busy}
+            className="flex-1 rounded-lg bg-[#F1F5F9] py-2 text-sm text-[#475569] btn-press disabled:opacity-50"
+          >
+            {t("common.cancel")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white rounded-md p-4 shadow-card animate-fade-in-up">
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm font-semibold text-[#0F172A]">
+          {isRed ? t("red.title") : t("credit.title")}
+        </h3>
+        {isRed && (
+          <span className="rounded bg-[#FEF2F2] px-1.5 py-0.5 text-[10px] font-medium text-[#B91C1C]">
+            {t("red.badge")}
+          </span>
+        )}
+        {!isRed && credit && (
+          <span
+            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+              credit.status === "received"
+                ? "bg-[#ECFDF5] text-[#047857]"
+                : "bg-[#FFFBEB] text-[#B45309]"
+            }`}
+          >
+            {credit.status === "received" ? t("credit.received") : t("credit.open")}
+          </span>
+        )}
+      </div>
+
+      {isRed &&
+        (red ? (
+          <div className="mt-2 space-y-2">
+            <p className="text-xs text-[#475569]">
+              {t("red.original")
+                .replace("{merchant}", red.related_merchant_name || "-")
+                .replace("{date}", red.related_invoice_date || "-")
+                .replace("{amount}", formatAmount(Number(red.related_amount ?? 0)))}
+            </p>
+            <p className="text-[11px] text-[#94A3B8]">
+              {red.related_match === "auto_amount"
+                ? t("red.match.auto_amount")
+                : red.related_match === "auto_key"
+                  ? t("red.match.auto_key")
+                  : t("red.match.manual")}
+            </p>
+            <button
+              onClick={handleUnlink}
+              disabled={busy}
+              className="text-xs text-[#B91C1C] btn-press disabled:opacity-50"
+            >
+              {t("red.unlink")}
+            </button>
+          </div>
+        ) : (
+          <div className="mt-2 space-y-2">
+            <p className="text-xs text-[#92400E]">{t("red.unmatched")}</p>
+            {!showCandidates ? (
+              <button onClick={openCandidates} className="text-xs text-brand btn-press">
+                {t("red.link")}
+              </button>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    value={keyword}
+                    onChange={(e) => setKeyword(e.target.value)}
+                    placeholder={t("red.searchPlaceholder")}
+                    className="min-w-0 flex-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    onClick={() => loadCandidates(keyword)}
+                    disabled={loading}
+                    className="rounded-lg bg-[#F1F5F9] px-3 text-xs text-[#475569] btn-press disabled:opacity-50"
+                  >
+                    {t("common.search")}
+                  </button>
+                </div>
+                {loading ? (
+                  <p className="text-xs text-[#94A3B8]">{t("common.loading")}</p>
+                ) : candidates.length === 0 ? (
+                  <p className="text-xs text-[#94A3B8]">{t("red.noCandidates")}</p>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {candidates.map((c) => (
+                      <li key={c.id}>
+                        <button
+                          onClick={() => handleLink(c)}
+                          disabled={busy}
+                          className="w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-left text-xs hover:bg-[#F8FAFC] disabled:opacity-50"
+                        >
+                          <span className="font-medium text-[#0F172A]">
+                            {c.merchantName || "-"}
+                          </span>
+                          <span className="ml-2 text-[#64748B]">
+                            {c.invoiceDate || "-"} · {formatAmount(c.amount)}
+                          </span>
+                          <span className="block text-[10px] text-[#94A3B8]">
+                            {c.projectName}
+                            {c.invoiceNo ? ` · ${c.invoiceNo}` : ""}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+
+      {!isRed && credit && (
+        <div className="mt-2 space-y-1.5">
+          <p className="text-xs text-[#475569]">
+            {t("credit.expectedAmount")}:{" "}
+            {credit.expected_amount === null ? "-" : formatAmount(credit.expected_amount)}
+            {credit.expected_date ? ` · ${credit.expected_date}` : ""}
+          </p>
+          <p className="text-[11px] text-[#94A3B8]">
+            {t("credit.receivedAmount").replace(
+              "{amount}",
+              formatAmount(credit.received_amount)
+            )}
+          </p>
+          {credit.linked.length > 0 && (
+            <ul className="space-y-0.5">
+              {credit.linked.map((r) => (
+                <li key={r.id} className="text-[11px] text-[#64748B]">
+                  {r.invoice_date || "-"} · {formatAmount(Math.abs(Number(r.amount ?? 0)))}
+                </li>
+              ))}
+            </ul>
+          )}
+          {credit.status === "open" && (
+            <button
+              onClick={handleCancelExpectation}
+              disabled={busy}
+              className="text-xs text-[#94A3B8] btn-press disabled:opacity-50"
+            >
+              {t("credit.cancel")}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

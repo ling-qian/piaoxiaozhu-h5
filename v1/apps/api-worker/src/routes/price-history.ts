@@ -13,6 +13,7 @@ import { Hono } from "hono";
 import type { Env } from "../env";
 import type { UserRow } from "../db/types";
 import { badRequest, isUuid, notFound } from "../lib/http";
+import { PRICE_ROWS_SQL, priceRowsArgs } from "../lib/invoice-lines";
 import { buildPriceHistory, monthKeys, normalizeMerchantName, type PriceRow } from "../lib/price-history";
 import { assertProject } from "./pack";
 
@@ -39,15 +40,8 @@ router.get("/projects/:projectId/price-history", async (c) => {
   const months = monthKeys(monthsCount);
   const since = `${months[0]}-01`;
 
-  const rows = await c.env.DB.prepare(
-    `SELECT merchant_name, item_name, amount, quantity, unit, unit_price, invoice_date
-       FROM invoice_records
-      WHERE project_id = ? AND user_id = ? AND direction = 'out'
-        AND item_name IS NOT NULL AND item_name <> ''
-        AND invoice_date >= ?
-      ORDER BY invoice_date`
-  )
-    .bind(projectId, u.id, since)
+  const rows = await c.env.DB.prepare(PRICE_ROWS_SQL)
+    .bind(...priceRowsArgs(projectId, u.id, since))
     .all<PriceRow>();
 
   // 供应商筛选在应用层做：库里存的是原始措辞，归一化规则只有一处实现

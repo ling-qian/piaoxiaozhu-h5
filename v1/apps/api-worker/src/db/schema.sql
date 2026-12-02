@@ -140,6 +140,9 @@ CREATE TABLE IF NOT EXISTS invoice_records (
   invoice_status        TEXT NOT NULL DEFAULT 'normal',
   -- 红冲票关联的原蓝票。
   related_record_id     TEXT,
+  -- 红票关联来源：auto_key / auto_amount / manual。
+  -- 线上库是后加的列，迁移脚本见 db/migrations/2026-12-01-record-lines.sql
+  related_match         TEXT,
   -- 命中重复时的匹配方式：dedupe_key / legacy_fingerprint。
   duplicate_match       TEXT,
   -- 该行是否跑过查重回填；没票号/日期/金额的行 key 恒为 NULL，靠它避免反复扫描。
@@ -212,6 +215,53 @@ CREATE TABLE IF NOT EXISTS intake_links (
 );
 CREATE INDEX IF NOT EXISTS ix_intake_links_project ON intake_links(project_id);
 CREATE INDEX IF NOT EXISTS ix_intake_links_token ON intake_links(token);
+
+-- ---------------------------------------------------------------- 行项目与红票
+--
+-- 发票明细行只服务价格历史与展示，不进会计汇总：
+-- invoice_records 一行代表一笔会计记录（金额=票面总额），明细不是独立支出。
+CREATE TABLE IF NOT EXISTS invoice_record_lines (
+  id          TEXT PRIMARY KEY,
+  record_id   TEXT NOT NULL REFERENCES invoice_records(id) ON DELETE CASCADE,
+  user_id     TEXT NOT NULL,
+  project_id  TEXT NOT NULL,
+  line_no     INTEGER NOT NULL,
+  item_name   TEXT,
+  quantity    REAL,
+  unit        TEXT,
+  unit_price  REAL,
+  amount      REAL NOT NULL,
+  tax_amount  REAL,
+  -- item / freight / discount / deposit / fee
+  line_type   TEXT NOT NULL DEFAULT 'item',
+  confidence  REAL,
+  raw_line    TEXT,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_record_lines_record
+  ON invoice_record_lines(record_id, line_no);
+CREATE INDEX IF NOT EXISTS ix_record_lines_project
+  ON invoice_record_lines(project_id, user_id);
+
+-- 待收红票提醒：蓝票上标记「已申请红票」，红票关联后核销。
+-- 只做提醒，不影响金额与报表。
+CREATE TABLE IF NOT EXISTS credit_expectations (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  project_id      TEXT NOT NULL,
+  record_id       TEXT NOT NULL REFERENCES invoice_records(id) ON DELETE CASCADE,
+  expected_amount REAL,
+  expected_date   TEXT,
+  -- open / received / cancelled
+  status          TEXT NOT NULL DEFAULT 'open',
+  note            TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_credit_expectations_open
+  ON credit_expectations(record_id) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS ix_credit_expectations_project
+  ON credit_expectations(project_id, status, expected_date);
 
 -- ---------------------------------------------------------------- 积分
 CREATE TABLE IF NOT EXISTS quota_logs (

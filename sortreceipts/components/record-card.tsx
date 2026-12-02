@@ -36,6 +36,8 @@ interface RecordCardProps {
   /** 重复标记；不传则不显示 */
   duplicateLabel?: string;
   duplicateTitle?: string;
+  /** 红票标记；不传则不显示 */
+  redLabel?: string;
   onClick?: () => void;
 }
 
@@ -50,6 +52,7 @@ export default function RecordCard({
   currency,
   duplicateLabel,
   duplicateTitle,
+  redLabel,
   onClick,
 }: RecordCardProps) {
   return (
@@ -76,6 +79,11 @@ export default function RecordCard({
               className="shrink-0 text-[10px] px-1.5 py-0.5 rounded font-medium bg-[#FEF2F2] text-[#B91C1C]"
             >
               {duplicateLabel}
+            </span>
+          )}
+          {redLabel && (
+            <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded font-medium bg-[#FEF2F2] text-[#B91C1C]">
+              {redLabel}
             </span>
           )}
         </div>

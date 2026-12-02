@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import type { Env } from "../env";
 import type { UserRow } from "../db/types";
 import { badRequest, isUuid, notFound } from "../lib/http";
+import { PRICE_ROWS_SQL, priceRowsArgs } from "../lib/invoice-lines";
 import { daysAgo, buildPriceRadar, radarBasis, type RadarRow } from "../lib/price-radar";
 import { normalizeMerchantName } from "../lib/price-history";
 import { assertProject } from "./pack";
@@ -48,15 +49,8 @@ router.get("/projects/:projectId/price-radar", async (c) => {
   const project = await assertProject(c.env.DB, projectId, u.id);
   const since = daysAgo(HISTORY_DAYS);
 
-  const rows = await c.env.DB.prepare(
-    `SELECT merchant_name, item_name, amount, quantity, unit, unit_price, invoice_date
-       FROM invoice_records
-      WHERE project_id = ? AND user_id = ? AND direction = 'out'
-        AND item_name IS NOT NULL AND item_name <> ''
-        AND invoice_date >= ?
-      ORDER BY invoice_date`
-  )
-    .bind(projectId, u.id, since)
+  const rows = await c.env.DB.prepare(PRICE_ROWS_SQL)
+    .bind(...priceRowsArgs(projectId, u.id, since))
     .all<RadarRow>();
 
   const filtered = merchantKey

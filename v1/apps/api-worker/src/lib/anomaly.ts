@@ -8,6 +8,7 @@
  */
 
 import { findDuplicatePayments } from "./duplicate-payment";
+import { normalizeInvoiceNo } from "./receipt-dedupe";
 
 export interface Finding {
   code: string;
@@ -32,6 +33,10 @@ export interface ScanRecord {
   invoice_date: string | null;
   merchant_name: string | null;
   category_l1: string | null;
+  /** 三字段查重键；老数据可能为 null */
+  dedupe_key?: string | null;
+  /** normal / red；红冲票不参与重复检测 */
+  invoice_status?: string | null;
   /** 查询里已经带了；缺省时按支出处理，与旧调用方的口径一致 */
   direction?: string | null;
 }
@@ -103,29 +108,37 @@ export function scan(records: ScanRecord[]): Finding[] {
   return findings;
 }
 
-/** 同一发票号码出现多次的记录组 */
+/**
+ * 同一张发票出现多次的记录组。
+ *
+ * 优先按三字段 dedupe_key 分组（号码 + 日期 + 金额），避免跨年同号误报；
+ * 老数据没有 key 时回退规范化后的发票号。
+ */
 function duplicateInvoiceGroups(records: ScanRecord[]): Array<[string, ScanRecord[]]> {
-  const byNo = new Map<string, ScanRecord[]>();
+  const byKey = new Map<string, ScanRecord[]>();
   for (const r of records) {
-    const no = (r.invoice_no ?? "").trim();
-    if (no.length >= 8) {
-      const arr = byNo.get(no) ?? [];
+    if (r.invoice_status === "red") continue;
+    const key = r.dedupe_key ?? normalizeInvoiceNo(r.invoice_no);
+    if (key.length >= 8) {
+      const arr = byKey.get(key) ?? [];
       arr.push(r);
-      byNo.set(no, arr);
+      byKey.set(key, arr);
     }
   }
-  return [...byNo.entries()].filter(([, group]) => group.length >= 2);
+  return [...byKey.entries()].filter(([, group]) => group.length >= 2);
 }
 
-/** 同一发票号码出现多次 = 可能重复报销（比文件哈希更接近业务问题） */
+/** 同一张发票出现多次 = 可能重复报销（比文件哈希更接近业务问题） */
 function checkDuplicateInvoiceNo(groups: Array<[string, ScanRecord[]]>): Finding[] {
-  return groups.map(([no, group]) => {
+  return groups.map(([key, group]) => {
     const total = group.reduce((a, r) => a + amt(r), 0);
+    // dedupe_key 是内部串，展示时优先用票面原文
+    const display = group[0]?.invoice_no?.trim() || key;
     return {
       code: "duplicate_invoice_no",
       severity: "high" as const,
       title: `同一张发票录了 ${group.length} 次`,
-      detail: `发票号码 ${no} 出现 ${group.length} 次，合计 ${money(total)}。若是同一笔业务，存在重复记账。`,
+      detail: `发票号码 ${display} 出现 ${group.length} 次，合计 ${money(total)}。若是同一笔业务，存在重复记账。`,
       evidence: group.slice(0, 8).map(evidence),
     };
   });

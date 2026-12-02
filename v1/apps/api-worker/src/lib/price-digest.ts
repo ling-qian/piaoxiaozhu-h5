@@ -19,6 +19,7 @@ import type { Env } from "../env";
 import type { UserRow } from "../db/types";
 import { currencySymbol } from "./currency";
 import { sendViaResend, signUnsubscribe } from "./digest";
+import { PRICE_ROWS_SQL, priceRowsArgs } from "./invoice-lines";
 import {
   buildPriceRadar,
   daysAgo,
@@ -175,15 +176,8 @@ async function loadPriceProjects(
 
   for (const project of projects ?? []) {
     const { results: rows } = await db
-      .prepare(
-        `SELECT merchant_name, item_name, amount, quantity, unit, unit_price, invoice_date
-           FROM invoice_records
-          WHERE project_id = ? AND user_id = ? AND direction = 'out'
-            AND item_name IS NOT NULL AND item_name <> ''
-            AND invoice_date >= ?
-          ORDER BY invoice_date`
-      )
-      .bind(project.id, userId, since)
+      .prepare(PRICE_ROWS_SQL)
+      .bind(...priceRowsArgs(project.id, userId, since))
       .all<RadarRow>();
 
     const radar = buildPriceRadar(rows ?? [], { days: WINDOW_DAYS, limit: 20, now });

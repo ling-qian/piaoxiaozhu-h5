@@ -23,7 +23,7 @@ const router = new Hono<{ Bindings: Env; Variables: { user: UserRow } }>();
 
 /** 交付包要的列，不用 SELECT *：正文与文件路径这些字段不参与计算 */
 const RECORD_COLUMNS = `id, direction, amount, tax_amount, invoice_date, merchant_name,
-  category_l1, category_l2, invoice_no, invoice_code, file_id, reason, item_name`;
+  category_l1, category_l2, invoice_no, invoice_code, file_id, reason, item_name, invoice_status`;
 
 export async function assertProject(db: D1Database, projectId: string, userId: string) {
   const row = await db

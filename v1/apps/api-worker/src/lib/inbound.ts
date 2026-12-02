@@ -19,6 +19,8 @@ import type { Env } from "../env";
 import type { UserRow } from "../db/types";
 import { cosPresignGet, cosPresignPut, cosPublicUrl } from "./cos";
 import { checkInvoice, deriveVerdict } from "./invoice-check";
+import { findCreditOriginal, normalizeRedAmount } from "./credit";
+import { flipLineSigns, insertRecordLines } from "./invoice-lines";
 import { invoiceFingerprint } from "./invoice-identity";
 import { buildDedupeKey, detectInvoiceStatus, findDuplicateRecord } from "./receipt-dedupe";
 import {
@@ -182,8 +184,19 @@ async function saveRecognized(
 
   const id = crypto.randomUUID();
   const ts = nowIso();
-  const cents = data.amount === null ? null : Math.round(data.amount * 100);
+  // 模型漏了总额但读出了明细时，用明细合计兜底；否则这张票的金额为空，
+  // 查重、统计、待补票据都会把它当成异常。
+  const lineSum = data.lineItems?.length
+    ? Math.round(data.lineItems.reduce((s, l) => s + l.amount, 0) * 100) / 100
+    : null;
   const invoiceStatus = detectInvoiceStatus(data.rawText);
+  // 红票金额统一存负数，项目统计与交付包求和自动抵扣
+  const recordAmount = normalizeRedAmount(
+    data.amount ?? (lineSum !== null && lineSum > 0 ? lineSum : null),
+    invoiceStatus
+  );
+  const recordTaxAmount = normalizeRedAmount(data.taxAmount, invoiceStatus);
+  const cents = recordAmount === null ? null : Math.round(recordAmount * 100);
 
   const fp = await invoiceFingerprint({
     invoiceType: null,
@@ -202,13 +215,26 @@ async function saveRecognized(
   let duplicateOf: string | null = null;
   let duplicateMatch: string | null = null;
   let relatedRecordId: string | null = null;
+  let relatedMatch: string | null = null;
   const dup = await findDuplicateRecord(env.DB, user.id, {
     dedupeKey,
     fingerprint: fp?.[0] ?? null,
     excludeId: id,
   });
   if (invoiceStatus === "red") {
-    relatedRecordId = dup?.id ?? null;
+    if (dup) {
+      relatedRecordId = dup.id;
+      relatedMatch = "auto_key";
+    } else {
+      const hit = await findCreditOriginal(env.DB, user.id, {
+        merchantName: data.merchantName,
+        amount: recordAmount,
+        invoiceDate: data.invoiceDate,
+        excludeId: id,
+      });
+      relatedRecordId = hit?.id ?? null;
+      relatedMatch = hit ? "auto_amount" : null;
+    }
   } else {
     duplicateOf = dup?.id ?? null;
     duplicateMatch = dup?.match ?? null;
@@ -220,7 +246,8 @@ async function saveRecognized(
     sellerTaxNo: data.taxNo,
     invoiceDate: data.invoiceDate,
     totalAmountCents: cents,
-    taxAmountCents: data.taxAmount === null ? null : Math.round(data.taxAmount * 100),
+    taxAmountCents:
+      recordTaxAmount === null ? null : Math.round(Number(recordTaxAmount) * 100),
   });
   const verdict = deriveVerdict(checks);
 
@@ -234,10 +261,10 @@ async function saveRecognized(
        is_manual_corrected, created_at, updated_at,
        invoice_fingerprint, fingerprint_strength, duplicate_of,
        verify_status, verify_detail, verify_checked_at,
-       dedupe_key, invoice_status, related_record_id,
+       dedupe_key, invoice_status, related_record_id, related_match,
        duplicate_match, dedupe_checked_at
      ) VALUES (?, ?, ?, ?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?,
-               ?, ?, ?, ?, ?)`
+               ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
@@ -246,8 +273,8 @@ async function saveRecognized(
       user.id,
       data.merchantName,
       data.taxNo,
-      data.amount,
-      data.taxAmount,
+      recordAmount,
+      recordTaxAmount,
       data.invoiceDate,
       data.invoiceCode,
       data.invoiceNo,
@@ -268,10 +295,28 @@ async function saveRecognized(
       dedupeKey,
       invoiceStatus,
       relatedRecordId,
+      relatedMatch,
       duplicateMatch,
       ts
     )
     .run();
+
+  // 明细是分析维度，不是会计记录；写入失败不回滚抬头，只留下日志。
+  if (data.lineItems?.length) {
+    try {
+      await insertRecordLines(env.DB, {
+        recordId: id,
+        userId: user.id,
+        projectId,
+        // 红票抬头是负数，明细也要同号，否则合计校验永远对不上
+        lines:
+          invoiceStatus === "red" ? flipLineSigns(data.lineItems) : data.lineItems,
+        createdAt: ts,
+      });
+    } catch (e) {
+      console.warn("[inbound] 行项目写入失败，抬头记录保留:", e);
+    }
+  }
 
   if (file) {
     await env.DB.prepare(

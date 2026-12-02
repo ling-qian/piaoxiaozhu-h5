@@ -18,6 +18,8 @@ export interface PaymentCandidate {
   invoice_date: string | null;
   merchant_name: string | null;
   category_l1?: string | null;
+  /** normal / red；红票是抵扣，不是付款 */
+  invoice_status?: string | null;
 }
 
 export interface DuplicatePayment<T extends PaymentCandidate> {
@@ -80,6 +82,7 @@ export function findDuplicatePayments<T extends PaymentCandidate>(
 
   for (const record of records) {
     if (record.direction === "income") continue;
+    if (record.invoice_status === "red") continue;
     if (excludeIds.has(record.id)) continue;
     if (PERIODIC_CATEGORIES.has(categoryKey(record.category_l1))) continue;
 

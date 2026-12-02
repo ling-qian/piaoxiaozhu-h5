@@ -81,6 +81,8 @@ export interface InvoiceRecordRow {
   invoice_status: string;
   /** 红冲票关联的原蓝票 */
   related_record_id: string | null;
+  /** 红票关联来源：auto_key / auto_amount / manual */
+  related_match?: string | null;
   /** 命中重复时的匹配方式：dedupe_key / legacy_fingerprint */
   duplicate_match: string | null;
   /** 该行是否跑过查重回填 */
@@ -88,6 +90,41 @@ export interface InvoiceRecordRow {
   /** 列表/详情 JOIN 出来的首次重复来源，不是表列 */
   duplicate_project_name?: string | null;
   duplicate_created_at?: string | null;
+}
+
+/** 发票明细行：只服务价格历史与明细展示，不进会计汇总 */
+export interface InvoiceRecordLineRow {
+  id: string;
+  record_id: string;
+  user_id: string;
+  project_id: string;
+  line_no: number;
+  item_name: string | null;
+  quantity: number | null;
+  unit: string | null;
+  unit_price: number | null;
+  amount: number;
+  tax_amount: number | null;
+  /** item / freight / discount / deposit / fee */
+  line_type: string;
+  confidence: number | null;
+  raw_line: string | null;
+  created_at: string;
+}
+
+/** 待收红票提醒：蓝票上标记「已申请红票」，红票关联后核销 */
+export interface CreditExpectationRow {
+  id: string;
+  user_id: string;
+  project_id: string;
+  record_id: string;
+  expected_amount: number | null;
+  expected_date: string | null;
+  /** open / received / cancelled */
+  status: string;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface IntakeReceiptRow {

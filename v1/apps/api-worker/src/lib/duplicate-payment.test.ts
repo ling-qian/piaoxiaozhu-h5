@@ -66,6 +66,14 @@ describe("findDuplicatePayments", () => {
     expect(groups).toHaveLength(0);
   });
 
+  it("红票是抵扣，不参与重复付款", () => {
+    const groups = findDuplicatePayments([
+      pay({ id: "a", amount: 120 }),
+      pay({ id: "b", amount: 120, invoice_status: "red" }),
+    ]);
+    expect(groups).toHaveLength(0);
+  });
+
   it("只报支出，收入不参与", () => {
     const groups = findDuplicatePayments([
       pay({ id: "a", direction: "income" }),

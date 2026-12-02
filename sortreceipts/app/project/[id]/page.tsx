@@ -9,6 +9,7 @@ import {
 import { getPriceRadar } from "@/lib/actions/price-actions";
 import { getRecords } from "@/lib/actions/record-actions";
 import { getIntakeSummary } from "@/lib/actions/intake-actions";
+import { getCreditSummary } from "@/lib/actions/credit-actions";
 import ProjectDetailClient from "./project-detail-client";
 
 export default async function ProjectDetailPage({
@@ -28,7 +29,7 @@ export default async function ProjectDetailPage({
 
   // 五个请求互不依赖，一起发，别串成五次往返。
   // 价格雷达与待补票据取不到时按「还没有数据」处理，不让它们拖垮整页
-  const [stats, recordsPage, findings, outstanding, priceRadar, intakeSummary] =
+  const [stats, recordsPage, findings, outstanding, priceRadar, intakeSummary, creditSummary] =
     await Promise.all([
       getProjectStats(id),
       getRecords(id),
@@ -36,6 +37,7 @@ export default async function ProjectDetailPage({
       getOutstandingInvoices(id),
       getPriceRadar(id).catch(() => null),
       getIntakeSummary(id).catch(() => null),
+      getCreditSummary(id).catch(() => null),
     ]);
 
   return (
@@ -49,6 +51,7 @@ export default async function ProjectDetailPage({
       outstanding={outstanding}
       priceRadar={priceRadar}
       intakeSummary={intakeSummary}
+      creditSummary={creditSummary}
     />
   );
 }

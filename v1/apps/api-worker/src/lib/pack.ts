@@ -26,6 +26,8 @@ export interface PackRecord {
   reason: string | null;
   /** 账单明细的商品/项目名；单张小票为 null */
   item_name?: string | null;
+  /** normal / red；红票是抵扣，不参与缺票与重复付款 */
+  invoice_status?: string | null;
 }
 
 export interface PackEvidence {
@@ -245,8 +247,11 @@ function findDuplicatePayment(
  * 否则同一笔支出会在两处得出不同结论。
  */
 export function isMissingInvoice(
-  r: Pick<PackRecord, "direction" | "invoice_no" | "invoice_code" | "file_id">
+  r: Pick<PackRecord, "direction" | "invoice_no" | "invoice_code" | "file_id"> & {
+    invoice_status?: string | null;
+  }
 ): boolean {
+  if (r.invoice_status === "red") return false;
   return (
     r.direction !== "income" &&
     !(r.invoice_no ?? "").trim() &&

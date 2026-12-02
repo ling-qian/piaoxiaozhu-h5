@@ -132,6 +132,29 @@ describe("buildPack", () => {
     expect(missing!.records[0]!.id).toBe("a");
   });
 
+  it("红票不算缺票，也不参与重复付款", () => {
+    const records = [
+      rec({ id: "a", amount: -20, invoice_no: null, file_id: null, invoice_status: "red" }),
+      rec({
+        id: "b",
+        amount: 120,
+        merchant_name: "Pacific Produce",
+        invoice_date: "2026-10-01",
+      }),
+      rec({
+        id: "c",
+        amount: 120,
+        merchant_name: "Pacific Produce",
+        invoice_date: "2026-10-02",
+        invoice_status: "red",
+      }),
+    ];
+    const pack = buildPack(records, "2026-10", "2026-11-01T00:00:00Z");
+
+    expect(pack.exceptions.some((e) => e.code === "missing_invoice")).toBe(false);
+    expect(pack.exceptions.some((e) => e.code === "duplicate_payment")).toBe(false);
+  });
+
   it("样本不足 5 笔时不报金额离群", () => {
     const records = [
       rec({ id: "a", amount: 10 }),

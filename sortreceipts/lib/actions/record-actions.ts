@@ -26,6 +26,46 @@ import { auth } from "@/lib/auth";
 import { extractFields } from "@/lib/extract-fields";
 import { PAGE_SIZE } from "@/lib/constants";
 
+/** 发票明细行（只读） */
+export interface RecordLineView {
+  id: string;
+  line_no: number;
+  item_name: string | null;
+  quantity: number | null;
+  unit: string | null;
+  unit_price: number | null;
+  amount: number;
+  tax_amount: number | null;
+  line_type: string;
+  confidence: number | null;
+}
+
+export interface LineCheckView {
+  sum: number;
+  total: number | null;
+  ok: boolean;
+  diff: number | null;
+}
+
+export interface RedDetailView {
+  related_record_id: string;
+  related_match: string | null;
+  related_project_id: string | null;
+  related_merchant_name: string | null;
+  related_invoice_date: string | null;
+  related_amount: number | null;
+}
+
+export interface CreditDetailView {
+  expectation_id: string;
+  expected_amount: number | null;
+  expected_date: string | null;
+  status: string;
+  note: string | null;
+  received_amount: number;
+  linked: Array<{ id: string; amount: number | null; invoice_date: string | null; created_at: string }>;
+}
+
 /** 后端记录对象（/api/records 与 /api/projects/:id/records 返回的形状） */
 interface RecordPayload {
   id: string;
@@ -59,9 +99,15 @@ interface RecordPayload {
   dedupe_key: string | null;
   invoice_status: string | null;
   related_record_id: string | null;
+  related_match?: string | null;
   duplicate_match: string | null;
   duplicate_project_name: string | null;
   duplicate_created_at: string | null;
+  /** 仅详情接口返回 */
+  lines?: RecordLineView[];
+  line_check?: LineCheckView;
+  red?: RedDetailView | null;
+  credit?: CreditDetailView | null;
 }
 
 /** 序列化成页面用的 camelCase 形状（旧 serializeRecord 的兼容版） */
@@ -100,9 +146,14 @@ function serializeRecord(r: RecordPayload) {
     dedupeKey: r.dedupe_key,
     invoiceStatus: r.invoice_status ?? "normal",
     relatedRecordId: r.related_record_id,
+    relatedMatch: r.related_match ?? null,
     duplicateMatch: r.duplicate_match,
     duplicateProjectName: r.duplicate_project_name,
     duplicateCreatedAt: r.duplicate_created_at,
+    lines: r.lines ?? [],
+    lineCheck: r.line_check ?? null,
+    red: r.red ?? null,
+    credit: r.credit ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     // 后端记录表没有这些字段；页面不读，占位以保持形状兼容

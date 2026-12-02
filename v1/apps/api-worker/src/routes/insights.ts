@@ -47,9 +47,11 @@ async function loadScanRecords(
   projectId?: string | null
 ): Promise<Array<ScanRecord & { direction: string }>> {
   const sql = projectId
-    ? `SELECT id, amount, invoice_no, invoice_code, invoice_date, merchant_name, category_l1, direction
+    ? `SELECT id, amount, invoice_no, invoice_code, invoice_date, merchant_name, category_l1, direction,
+              dedupe_key, invoice_status
        FROM invoice_records WHERE user_id = ? AND project_id = ?`
-    : `SELECT id, amount, invoice_no, invoice_code, invoice_date, merchant_name, category_l1, direction
+    : `SELECT id, amount, invoice_no, invoice_code, invoice_date, merchant_name, category_l1, direction,
+              dedupe_key, invoice_status
        FROM invoice_records WHERE user_id = ?`;
   const stmt = db.prepare(sql);
   const bound = projectId ? stmt.bind(userId, projectId) : stmt.bind(userId);
