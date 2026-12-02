@@ -114,7 +114,10 @@ export default function ReviewClient({
     const handled = new Set(selected);
     setItems((prev) => prev.filter((i) => !handled.has(i.id)));
     setSelected(new Set());
-    showToast(t("review.done").replace("{n}", String(changed)), "success");
+    showToast(
+      t(changed === 1 ? "review.doneOne" : "review.done").replace("{n}", String(changed)),
+      "success"
+    );
     router.refresh();
   }
 

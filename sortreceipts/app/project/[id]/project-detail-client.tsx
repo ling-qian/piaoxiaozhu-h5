@@ -777,7 +777,8 @@ function ReviewCard({
     ["review.lowConfidence", data.counts.low_confidence],
     ["review.missingFields", missingFields],
     ["review.nonInvoice", data.counts.non_invoice],
-    ["review.duplicate", data.counts.suspected_duplicate + data.counts.unmatched_red],
+    ["review.duplicate", data.counts.suspected_duplicate],
+    ["review.reason.unmatched_red", data.counts.unmatched_red],
   ];
 
   return (
